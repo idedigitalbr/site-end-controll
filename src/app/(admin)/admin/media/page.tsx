@@ -1,5 +1,7 @@
 import { Images } from "lucide-react";
 
+import { BackgroundForm } from "@/components/admin/background-form";
+import { getBackgroundContent } from "@/lib/cms/background-data";
 import { MediaLibrary } from "@/components/admin/media-library";
 import { listCmsMedia } from "@/lib/cms/settings-data";
 
@@ -18,6 +20,7 @@ export default async function AdminMediaPage() {
           </div>
         </div>
       </header>
+      <BackgroundForm values={await getBackgroundContent()} media={media.filter(item => item.mimeType.startsWith("image/"))} />
       <MediaLibrary initialMedia={media} />
     </div>
   );

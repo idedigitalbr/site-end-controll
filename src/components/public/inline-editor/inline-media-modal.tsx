@@ -7,10 +7,12 @@ import {
   Layers,
   RotateCcw,
   Search,
+  Trash2,
   UploadCloud,
   X,
 } from "lucide-react";
 
+import { REMOVED_IMAGE_URL } from "@/lib/cms/inline-editor-types";
 import { useInlineEditor } from "./inline-editor-context";
 import { previewImageSrc } from "./inline-editor-dom";
 
@@ -40,6 +42,8 @@ export function InlineMediaModal() {
     updateBackgroundField,
     updateHomeSolutionCard,
     updateCardListField,
+    updateClientLogosField,
+    updateDirectorCardsField,
   } = useInlineEditor();
   const [activeTab, setActiveTab] = useState<"upload" | "library">("upload");
   const [mediaList, setMediaList] = useState<MediaLibraryRecord[]>([]);
@@ -47,9 +51,18 @@ export function InlineMediaModal() {
   const [search, setSearch] = useState("");
   const [selectedUrl, setSelectedUrl] = useState("");
   const [altText, setAltText] = useState("");
+  const [position, setPosition] = useState("");
   const [isDragging, setIsDragging] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const field = fields.find(item => item.key === mediaModalState.fieldKey);
+  const currentPosition = field?.kind === "image" ? field.objectPosition
+    : field?.kind === "homeSolutions" ? field.value.find(item => item.routePath === mediaModalState.solutionRoutePath)?.objectPosition
+    : field?.kind === "cardList" ? field.value[mediaModalState.cardListItemIndex ?? -1]?.image?.objectPosition
+    : undefined;
+  const supportsPosition = mediaModalState.kind === "image" || mediaModalState.kind === "homeSolutionImage" || mediaModalState.kind === "cardListImage";
+  const [positionX, positionY] = /^([0-9.]+)% ([0-9.]+)%$/.exec(position)?.slice(1).map(Number) ?? [50, 50];
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const fileInputId = useId();
@@ -76,12 +89,15 @@ export function InlineMediaModal() {
   useEffect(() => {
     if (!mediaModalState.isOpen) return;
     setSelectedUrl(mediaModalState.currentValue ?? "");
+    setPosition(currentPosition ?? "");
+    setActiveTab("upload");
     setAltText(mediaModalState.altText ?? "");
     setErrorMsg(null);
     setSearch("");
     void fetchMediaLibrary();
   }, [
     fetchMediaLibrary,
+    currentPosition,
     mediaModalState.altText,
     mediaModalState.currentValue,
     mediaModalState.isOpen,
@@ -159,6 +175,8 @@ export function InlineMediaModal() {
   if (!mediaModalState.isOpen || !mediaModalState.fieldKey) return null;
 
   const isImageField = mediaModalState.kind !== "backgroundImage";
+  const isRemoved = selectedUrl === REMOVED_IMAGE_URL;
+  const supportsAlt = isImageField && !(field?.kind === "image" && field.attribute === "poster") && mediaModalState.kind !== "directorImage" && mediaModalState.kind !== "directorPoster";
   const filteredMedia = mediaList.filter((item) => {
     const q = search.trim().toLowerCase();
     if (!q) return true;
@@ -175,7 +193,8 @@ export function InlineMediaModal() {
       updateHomeSolutionCard(mediaModalState.solutionRoutePath, (item) => ({
         ...item,
         image: selectedUrl,
-        imageAlt: altText.slice(0, 255) || item.title,
+        imageAlt: isRemoved ? "" : altText.slice(0, 255) || item.title,
+        ...(position ? { objectPosition: position } : {}),
       }));
     } else if (
       mediaModalState.kind === "cardListImage" &&
@@ -193,14 +212,29 @@ export function InlineMediaModal() {
             image: {
               ...item.image,
               src: selectedUrl,
-              alt: altText.slice(0, 255) || item.image.alt,
+              alt: isRemoved ? "" : altText.slice(0, 255) || item.image.alt,
+              ...(position ? { objectPosition: position } : {}),
             },
           };
         });
         updateCardListField(cardField.key, nextItems);
       }
+    } else if (mediaModalState.kind === "clientLogoImage") {
+      const logoField = fields.find(f => f.key === mediaModalState.fieldKey);
+      if (logoField?.kind === "clientLogos") {
+        updateClientLogosField(logoField.key, logoField.value.map((item, idx) =>
+          idx === mediaModalState.mediaItemIndex ? { src: selectedUrl, alt: isRemoved ? "" : altText.slice(0, 255) } : item));
+      }
+    } else if (mediaModalState.kind === "directorImage" || mediaModalState.kind === "directorPoster") {
+      const directorField = fields.find(f => f.key === mediaModalState.fieldKey);
+      if (directorField?.kind === "directorCards") {
+        updateDirectorCardsField(directorField.key, directorField.value.map((item, idx) =>
+          idx !== mediaModalState.mediaItemIndex ? item : item.mediaType === "image"
+            ? { ...item, src: selectedUrl }
+            : { ...item, poster: selectedUrl }));
+      }
     } else if (isImageField) {
-      updateImageField(mediaModalState.fieldKey, selectedUrl, altText.slice(0, 255));
+      updateImageField(mediaModalState.fieldKey, selectedUrl, isRemoved ? "" : altText.slice(0, 255), position || undefined);
     } else {
       updateBackgroundField(mediaModalState.fieldKey, selectedUrl);
     }
@@ -271,6 +305,7 @@ export function InlineMediaModal() {
                 display: "flex",
                 alignItems: "center",
                 gap: "12px",
+                flexWrap: "wrap",
                 padding: "10px 12px",
                 borderRadius: "12px",
                 border: "1px solid #27272a",
@@ -284,6 +319,7 @@ export function InlineMediaModal() {
                   width: "76px",
                   height: "52px",
                   objectFit: "cover",
+                  objectPosition: position || undefined,
                   borderRadius: "8px",
                   background: "#090b0e",
                   flexShrink: 0,
@@ -291,7 +327,7 @@ export function InlineMediaModal() {
               />
               <div style={{ minWidth: 0, flex: 1 }}>
                 <div style={{ fontSize: "11px", color: "#a1a1aa", marginBottom: "2px" }}>
-                  Imagem selecionada
+                  {isRemoved ? "Imagem removida (espaço preservado)" : "Imagem selecionada"}
                 </div>
                 <div
                   style={{
@@ -302,9 +338,21 @@ export function InlineMediaModal() {
                     whiteSpace: "nowrap",
                   }}
                 >
-                  {selectedUrl}
+                  {isRemoved ? "Sem imagem" : selectedUrl}
                 </div>
               </div>
+              {!isRemoved ? (
+                <button
+                  className="ec-ie-btn-secondary"
+                  onClick={() => { setSelectedUrl(REMOVED_IMAGE_URL); setAltText(""); }}
+                  disabled={isUploading}
+                  title="Remover imagem sem excluir o arquivo original"
+                  type="button"
+                >
+                  <Trash2 size={13} />
+                  <span>Remover imagem</span>
+                </button>
+              ) : null}
               {mediaModalState.originalValue &&
               selectedUrl !== mediaModalState.originalValue ? (
                 <button
@@ -418,7 +466,21 @@ export function InlineMediaModal() {
             </div>
           )}
 
-          {isImageField ? (
+          {supportsPosition && !isRemoved && selectedUrl ? (
+            <div style={{ display: "grid", gap: "8px" }}>
+              <div className="ec-ie-field-label">Enquadramento da imagem</div>
+              <label className="ec-ie-field-label">
+                Horizontal · {positionX}%
+                <input aria-label="Posição horizontal" style={{ display: "block", width: "100%" }} type="range" min={0} max={100} value={positionX} onChange={e => setPosition(`${e.target.value}% ${positionY}%`)} />
+              </label>
+              <label className="ec-ie-field-label">
+                Vertical · {positionY}%
+                <input aria-label="Posição vertical" style={{ display: "block", width: "100%" }} type="range" min={0} max={100} value={positionY} onChange={e => setPosition(`${positionX}% ${e.target.value}%`)} />
+              </label>
+            </div>
+          ) : null}
+
+          {supportsAlt && !isRemoved ? (
             <div>
               <label className="ec-ie-field-label" htmlFor="ec-ie-alt-input">
                 Texto Alternativo (Alt / SEO)
@@ -453,7 +515,7 @@ export function InlineMediaModal() {
               type="button"
             >
               <Check size={14} />
-              <span>Aplicar Imagem</span>
+              <span>{isRemoved ? "Aplicar remoção" : "Aplicar Imagem"}</span>
             </button>
           </div>
         </div>

@@ -29,9 +29,10 @@ export type ViewportMode = "desktop" | "tablet" | "mobile";
 export type MediaModalState = {
   isOpen: boolean;
   fieldKey?: string;
-  kind?: "image" | "backgroundImage" | "homeSolutionImage" | "cardListImage";
+  kind?: "image" | "backgroundImage" | "homeSolutionImage" | "cardListImage" | "clientLogoImage" | "directorImage" | "directorPoster";
   solutionRoutePath?: string;
   cardListItemIndex?: number;
+  mediaItemIndex?: number;
   currentValue?: string;
   originalValue?: string;
   altText?: string;
@@ -280,7 +281,7 @@ export function InlineEditorProvider({
         }
       }
 
-      if (bootstrap.canEditMedia && bootstrap.navigationContent) {
+      if (bootstrap.userRole === "admin" && bootstrap.navigationContent) {
         const rawNav = localStorage.getItem(NAV_DRAFT_STORAGE_KEY);
         if (rawNav) {
           const parsedNav = JSON.parse(rawNav) as unknown;
@@ -380,7 +381,7 @@ export function InlineEditorProvider({
       if (retryTimer !== null) window.clearTimeout(retryTimer);
     };
   }, [
-    bootstrap.canEditMedia,
+    bootstrap.userRole,
     bootstrap.cardPrototypes,
     bootstrap.fields,
     bootstrap.globalContent,
@@ -405,18 +406,21 @@ export function InlineEditorProvider({
       root.dataset.ecIeEditing = "true";
       root.dataset.ecIeViewport = viewport;
       root.dataset.ecIeCanMedia = bootstrap.canEditMedia ? "true" : "false";
+      root.dataset.ecIeRole = bootstrap.userRole;
     } else {
       delete root.dataset.ecIeEditing;
       delete root.dataset.ecIeViewport;
       delete root.dataset.ecIeCanMedia;
+      delete root.dataset.ecIeRole;
     }
 
     return () => {
       delete root.dataset.ecIeEditing;
       delete root.dataset.ecIeViewport;
       delete root.dataset.ecIeCanMedia;
+      delete root.dataset.ecIeRole;
     };
-  }, [bootstrap.canEditMedia, isDevicePreviewFrame, isEditing, previewMode, viewport]);
+  }, [bootstrap.canEditMedia, bootstrap.userRole, isDevicePreviewFrame, isEditing, previewMode, viewport]);
 
   // Clear active image reposition mode if leaving desktop editor
   useEffect(() => {
@@ -621,7 +625,7 @@ export function InlineEditorProvider({
 
   const updateNavigationContent = useCallback(
     (next: InlineNavigationContent) => {
-      if (!bootstrap.canEditMedia) return;
+      if (bootstrap.userRole !== "admin") return;
       setNavigationContent(next);
       try {
         if (
@@ -637,7 +641,7 @@ export function InlineEditorProvider({
       }
       applyNavigationContentToLiveDom(next);
     },
-    [bootstrap.canEditMedia, publishedNavigationContent],
+    [bootstrap.userRole, publishedNavigationContent],
   );
 
   const updateHomeSolutionCard = useCallback(
@@ -692,7 +696,7 @@ export function InlineEditorProvider({
 
   const moveSection = useCallback(
     (parentKey: string, sectionSelector: string, direction: "up" | "down") => {
-      if (!bootstrap.canEditMedia) return;
+      if (bootstrap.userRole !== "admin") return;
       const targetField = fields.find((f) => f.key === parentKey);
       if (!targetField || targetField.kind !== "sectionOrder") return;
       const idx = targetField.value.indexOf(sectionSelector);
@@ -709,7 +713,7 @@ export function InlineEditorProvider({
         ),
       );
     },
-    [bootstrap.canEditMedia, commitFields, fields],
+    [bootstrap.userRole, commitFields, fields],
   );
 
   const discardDraft = useCallback(

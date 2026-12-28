@@ -12,6 +12,7 @@ import {
   defaultHomeSolutionCards,
 } from "@/lib/cms/home-solutions-defaults";
 import {
+  EDITABLE_IMAGE_URL_RE,
   isSafeEditableLink,
   isValidObjectPosition,
   replaceLastCssUrl,
@@ -124,7 +125,7 @@ export const defaultHomeIndicators: IndicatorItem[] = [
   { value: "+120", label: "grandes clientes atendidos" },
   { value: "0%", label: "paradas não programadas" },
 ];
-const allowedImageUrl = /^\/media\/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.(?:jpe?g|png|webp|gif|avif)$/i;
+const allowedImageUrl = EDITABLE_IMAGE_URL_RE;
 const allowedVideoUrl = /^\/media\/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.(?:mp4|webm|mov)$/i;
 const cssBackgroundImageDefinitions = [
   {
@@ -144,7 +145,7 @@ const solutionCardImageByRoute: Record<string, string> = {
   "/8-solucao-inspecao-e-adequacao-normativa.html": "./assets/Paginas/SOLUCOES/08-adequacao-normativa/S2 CARD/endcontrol-inspecao-altura-nr35-escada-tanque-industrial.webp",
   "/9-solucao-calibracao-de-instrumentos.html": "./assets/Paginas/SOLUCOES/09-calibracao-instrumentos/S2 CARD/endcontrol-calibracao-manometros-pressao-em-campo-nr13.webp",
   "/10-solucao-trepanacao-hot-tapping.html": "./assets/Paginas/SOLUCOES/10-hot-tapping/S2 CARD/trepanacao-hot-tapping-valvula-bloqueio.webp",
-  "/11-solucao-certificacao-materia-prima.html": "./assets/Paginas/SOLUCOES/11-certificacao-materia-prima/S2 CARD/endcontrol-laboratorio-ensaio-dureza-digimess-certificacao-materiais.webp",
+  "/11-solucao-certificacao-de-materia-prima.html": "./assets/Paginas/SOLUCOES/11-certificacao-materia-prima/S2 CARD/endcontrol-laboratorio-ensaio-dureza-digimess-certificacao-materiais.webp",
   "/12-solucao-consultoria-e-assessoria-tecnica.html": "./assets/Paginas/SOLUCOES/12-consultoria-assessoria/S2 CARD/endcontrol-consultoria-tecnica-demonstracao-scanner-ultrassom-tubos.webp",
   "/6-solucao-elaboracao-de-projetos-mecanicos.html": "./assets/Paginas/SOLUCOES/06-projetos-mecanicos/S2 CARD/endcontrol-equipe-escritorio-projetos-mecanicos-engenharia.webp",
 };
@@ -375,13 +376,13 @@ function cssImageUrl(value: string) {
   return (lastUrl?.[1] ?? lastUrl?.[2] ?? "").trim();
 }
 
-function isHiddenOrIgnored(node: DomNode) {
+function isHiddenOrIgnored(node: DomNode, includeDecorativeImage = false) {
   let current: DomNode | null | undefined = node;
   while (current && current.type === "tag") {
     if (
       (current.name && ignoredElements.has(current.name)) ||
       current.attribs?.hidden !== undefined ||
-      current.attribs?.["aria-hidden"] === "true"
+      (!includeDecorativeImage && current.attribs?.["aria-hidden"] === "true")
     ) return true;
     current = current.parent;
   }
@@ -433,13 +434,17 @@ export function extractEditableFields(markup: string): EditablePageField[] {
   const fields: EditablePageField[] = [];
   const seen = new Set<string>();
 
-  function visit(node: DomNode) {
-    if (node.type !== "tag" || !node.name || isHiddenOrIgnored(node)) return;
+  function visit(node: DomNode, includeDecorativeImage = false) {
+    if (node.type !== "tag" || !node.name || isHiddenOrIgnored(node, includeDecorativeImage)) return;
 
     const selector = getSelector(node);
     if (!selector) return;
 
-    if (node.name === "img") {
+    // Video poster is an image, not the video itself. Director cards already
+    // manage their posters through the dedicated collection field.
+    const isPoster = node.name === "video" && node.attribs?.poster !== undefined
+      && $(selector).first().closest("#sobre-2 .about-media-dual-videos").length === 0;
+    if (node.name === "img" || isPoster) {
       const key = `image:${selector}`;
       if (!seen.has(key)) {
         seen.add(key);
@@ -449,14 +454,15 @@ export function extractEditableFields(markup: string): EditablePageField[] {
           key,
           kind: "image",
           selector,
-          value: node.attribs?.src ?? "",
-          originalValue: node.attribs?.src ?? "",
-          altText: node.attribs?.alt ?? "",
+          ...(isPoster ? { attribute: "poster" as const } : {}),
+          value: node.attribs?.[isPoster ? "poster" : "src"] ?? "",
+          originalValue: node.attribs?.[isPoster ? "poster" : "src"] ?? "",
+          altText: isPoster ? "" : node.attribs?.alt ?? "",
           ...(objectPosition !== undefined
             ? { objectPosition, originalObjectPosition: objectPosition }
             : {}),
           ...(editorPhotoLocked ? { editorPhotoLocked: true } : {}),
-          label: fieldLabel($, node, "image"),
+          label: isPoster ? "Capa do vídeo institucional" : fieldLabel($, node, "image"),
         });
       }
       return;
@@ -570,6 +576,14 @@ export function extractEditableFields(markup: string): EditablePageField[] {
   for (const root of roots) {
     const rootNode = asDomNode(root);
     if (rootNode) visit(rootNode);
+  }
+
+  // These photographs are visibly rendered as decoration, but aria-hidden for
+  // assistive technology. Keep them editable without exposing hidden text,
+  // duplicate logo tracks or any of the other ignored DOM elements.
+  for (const element of $(".solucoes-bg-image img, .ec-bento-sidebar-photo-wrap img").toArray()) {
+    const node = asDomNode(element);
+    if (node) visit(node, true);
   }
 
   for (const definition of cssBackgroundImageDefinitions) {
@@ -1222,8 +1236,8 @@ function applyFieldPatchesToCheerio(
         element.html(sanitizeRichTextHtml(patch.value));
       }
     } else if (patch.kind === "image" && field.kind === "image") {
-      element.attr("src", patch.value);
-      element.attr("alt", patch.altText);
+      element.attr(field.attribute ?? "src", patch.value);
+      if (field.attribute !== "poster") element.attr("alt", patch.altText);
       if (patch.objectPosition) {
         element.css("object-position", patch.objectPosition);
       }

@@ -106,7 +106,7 @@ function InlineEditorShellInner({ children }: { children: React.ReactNode }) {
           <>
             <InlineDomOverlays />
             <InlineCardListEditor />
-            {bootstrap.canEditMedia ? <InlineSectionToolbar /> : null}
+            {bootstrap.userRole === "admin" ? <InlineSectionToolbar /> : null}
             <InlineNavigationEditor />
             {bootstrap.canEditMedia ? <InlineMediaModal /> : null}
             <InlineClientLogosEditor />

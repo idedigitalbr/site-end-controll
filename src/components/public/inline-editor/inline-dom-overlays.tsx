@@ -1344,7 +1344,7 @@ export function InlineDomOverlays() {
 
   return (
     <>
-      {/* 1. Background Image Pill (Superadmin only) */}
+      {/* 1. Background Image Pill */}
       {bootstrap.canEditMedia && bgBox && currentBgField?.kind === "backgroundImage" ? (
         <button
           className="ec-ie-bg-pill"

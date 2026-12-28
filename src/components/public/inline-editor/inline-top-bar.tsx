@@ -16,6 +16,7 @@ import {
   X,
 } from "lucide-react";
 
+import { InlineImagePicker } from "./inline-image-picker";
 import { useInlineEditor } from "./inline-editor-context";
 
 export function InlineTopBar() {
@@ -59,10 +60,10 @@ export function InlineTopBar() {
             <span className="ec-ie-brand-title">Modo Edição</span>
             <span
               className={`ec-ie-role-badge ${
-                bootstrap.canEditMedia ? "is-admin" : "is-editor"
+                bootstrap.userRole === "admin" ? "is-admin" : "is-editor"
               }`}
             >
-              {bootstrap.canEditMedia ? "SUPERADMIN" : "EDITOR"}
+              {bootstrap.userRole === "admin" ? "SUPERADMIN" : "EDITOR"}
             </span>
           </div>
 
@@ -103,6 +104,8 @@ export function InlineTopBar() {
           >
             <History size={14} color="#38bdf8" />
           </button>
+
+          <InlineImagePicker />
 
           <a
             className="ec-ie-admin-link"

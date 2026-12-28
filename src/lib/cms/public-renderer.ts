@@ -174,12 +174,12 @@ async function applyPageOverlays(
   try {
     const navContent = await getNavigationContent();
     result = applyNavigationContent(result, navContent);
-    if (options?.inlineBootstrap?.canEditMedia) {
+    if (options?.inlineBootstrap?.userRole === "admin") {
       options.inlineBootstrap.navigationContent = navContent ?? defaultNavigationContent;
     }
   } catch (error) {
     console.error(`[cms] Falha ao carregar a navegação publicada para ${routePath}; mantendo os itens originais.`, error);
-    if (options?.inlineBootstrap?.canEditMedia && !options.inlineBootstrap.navigationContent) {
+    if (options?.inlineBootstrap?.userRole === "admin" && !options.inlineBootstrap.navigationContent) {
       options.inlineBootstrap.navigationContent = defaultNavigationContent;
     }
   }
@@ -316,7 +316,7 @@ async function buildPublicPageDocument(
           versionNumber: version.version,
           publishedVersionId: page.publishedVersionId,
           userRole: editorRole,
-          canEditMedia: editorRole === "admin",
+          canEditMedia: true,
           globalContent,
           fields: annotated.fields,
           cardPrototypes: annotated.cardPrototypes,
@@ -333,7 +333,7 @@ async function buildPublicPageDocument(
             versionNumber: version.version,
             publishedVersionId: page.publishedVersionId,
             userRole: editorRole,
-            canEditMedia: editorRole === "admin",
+            canEditMedia: true,
             globalContent,
             fields: fallbackAnnotated.fields,
             cardPrototypes: fallbackAnnotated.cardPrototypes,

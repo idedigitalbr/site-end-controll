@@ -18,7 +18,7 @@ export function InlineSectionToolbar() {
   const { bootstrap, isEditing, previewMode, isDevicePreviewFrame, fieldsByKey, moveSection } =
     useInlineEditor();
 
-  const active = isEditing && !previewMode && !isDevicePreviewFrame && bootstrap.canEditMedia;
+  const active = isEditing && !previewMode && !isDevicePreviewFrame && bootstrap.userRole === "admin";
   const [hoveredSection, setHoveredSection] = useState<HoveredSectionState | null>(null);
   const sectionElRef = useRef<HTMLElement | null>(null);
 

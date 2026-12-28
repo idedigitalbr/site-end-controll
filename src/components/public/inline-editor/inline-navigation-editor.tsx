@@ -62,7 +62,7 @@ export function InlineNavigationEditor() {
     isEditing &&
     !previewMode &&
     !isDevicePreviewFrame &&
-    bootstrap.canEditMedia &&
+    bootstrap.userRole === "admin" &&
     Boolean(navigationContent);
 
   const [hovered, setHovered] = useState<HoveredNavTarget | null>(null);

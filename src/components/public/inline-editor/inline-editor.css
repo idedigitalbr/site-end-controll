@@ -2276,10 +2276,10 @@ html[data-ec-ie-editing="true"] .ec-about-slide-next {
    Elementor-Style Universal Card List, Section Reorder & Inline Nav UI
    ========================================================================== */
 html[data-ec-ie-editing="true"] [data-ec-card-slot-fields]:hover,
-html[data-ec-ie-editing="true"][data-ec-ie-can-media="true"] header[data-ec-nav-inline="true"] [data-ec-nav-primary-id]:hover,
-html[data-ec-ie-editing="true"][data-ec-ie-can-media="true"] header[data-ec-nav-inline="true"] .menu-group-title > span:hover,
-html[data-ec-ie-editing="true"][data-ec-ie-can-media="true"] header[data-ec-nav-inline="true"] .menu-group-description:hover,
-html[data-ec-ie-editing="true"][data-ec-ie-can-media="true"] header[data-ec-nav-inline="true"] .menu-service-item:hover {
+html[data-ec-ie-editing="true"][data-ec-ie-role="admin"] header[data-ec-nav-inline="true"] [data-ec-nav-primary-id]:hover,
+html[data-ec-ie-editing="true"][data-ec-ie-role="admin"] header[data-ec-nav-inline="true"] .menu-group-title > span:hover,
+html[data-ec-ie-editing="true"][data-ec-ie-role="admin"] header[data-ec-nav-inline="true"] .menu-group-description:hover,
+html[data-ec-ie-editing="true"][data-ec-ie-role="admin"] header[data-ec-nav-inline="true"] .menu-service-item:hover {
   outline: 1.5px dashed rgba(0, 172, 228, 0.85) !important;
   outline-offset: 2px !important;
   cursor: text !important;
@@ -2483,4 +2483,32 @@ html[data-ec-ie-editing="true"] .endo-acc-panel:focus-within .endo-acc-card__ext
   .ec-ie-viewport-group {
     display: none;
   }
+}
+
+
+/* Visible decorative photos remain selectable without changing public hit targets. */
+html[data-ec-ie-editing="true"] .ec-bento-sidebar-photo-wrap img[data-ec-image-key],
+html[data-ec-ie-editing="true"] .solucoes-bg-image img[data-ec-image-key] {
+  pointer-events: auto !important;
+}
+html[data-ec-ie-editing="true"] .ec-bento-sidebar-photo-fade,
+html[data-ec-ie-editing="true"] .solucoes-bg-image::after {
+  pointer-events: none !important;
+}
+
+@media (max-width: 768px) {
+  .ec-ie-topbar { height: 80px; flex-wrap: wrap; justify-content: space-between; gap: 2px; padding: 4px 8px; }
+  .ec-ie-topbar-group { gap: 5px; }
+  .ec-ie-topbar-group:last-child { margin-left: auto; }
+  html[data-ec-ie-editing="true"] body { padding-top: 80px !important; }
+  html[data-ec-ie-editing="true"] .site-header { top: 80px !important; }
+  .ec-ie-modal-head, .ec-ie-modal-body, .ec-ie-modal-foot { padding: 10px; }
+  .ec-ie-modal-foot { flex-wrap: wrap; }
+  .ec-ie-tabs { padding: 0 8px; }
+}
+
+/* Touch devices have no hover target; expose the authorized editor trigger. */
+@media (hover: none), (pointer: coarse), (max-width: 768px) {
+  .ec-ie-toggle-btn { opacity: 1; transform: none; pointer-events: auto; }
+  .ec-ie-toggle-dot { display: none; }
 }
