@@ -49,6 +49,12 @@ if [ "$state" != healthy ]; then
   docker compose -f /opt/endcontrol-site/app/docker-compose.yml up -d --no-build web
   exit 1
 fi
-curl --fail --silent --show-error --retry 5 https://endcontrol.suporteide.digital/api/health
+health_ok=0
+for i in $(seq 1 30); do
+  if curl --fail --silent --show-error https://endcontrol.suporteide.digital/api/health; then health_ok=1; break; fi
+  echo "Health publico ainda nao respondeu 200 (tentativa $i), aguardando..."
+  sleep 5
+done
+test "$health_ok" = 1
 python3 "$source_dir/deploy/docker_retention.py" --project endcontrol --repository endcontrol-next --active-tag "$RELEASE_ID" --keep-releases 3 --health-container endcontrol-web || echo 'Retention plan unavailable; images preserved'
 echo 'RELEASE_HEALTHY'
