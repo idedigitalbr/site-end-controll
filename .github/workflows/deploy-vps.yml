@@ -1,0 +1,178 @@
+name: Deploy VPS Endcontrol
+
+# Deploy automático do site Endcontrol (Next + CMS) na VPS, via
+# deploy/release.sh do próprio repo. GitHub Pages foi desligado em
+# 2026-12-29: a publicação oficial é https://endcontrol.suporteide.digital/
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Nunca cancelar um deploy no meio: enfileira o próximo.
+concurrency:
+  group: deploy-endcontrol-vps
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout do commit exato
+        uses: actions/checkout@v4
+
+      - name: Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      # Teste rápido do CMS. O build completo roda na VPS dentro do
+      # release.sh (builder limitado), então não duplicamos o build aqui.
+      - name: Testes do CMS
+        run: |
+          npm ci --no-audit --no-fund
+          npm run test:cms
+
+      - name: Empacotar a fonte do commit
+        run: |
+          git archive --format=tar.gz -o /tmp/endcontrol-release.tar.gz HEAD
+          sha256sum /tmp/endcontrol-release.tar.gz
+
+      - name: Configurar SSH com verificação de host
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_PORT: ${{ secrets.VPS_SSH_PORT }}
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          # Fingerprint da chave ed25519 da VPS da stack endcontrol
+          # (161.97.108.92, conforme AGENTS.md do repo), conferido em
+          # 2026-12-29. Se o host mudar, o deploy falha fechado aqui.
+          VPS_HOST_FINGERPRINT: SHA256:8t59KrIspxmOiPKsLydWUMDMVnrJ/NKRSio5dpEDovE
+        run: |
+          set -euo pipefail
+          : "${VPS_HOST:?secret VPS_HOST ausente}"
+          : "${VPS_PORT:?secret VPS_SSH_PORT ausente}"
+          : "${VPS_SSH_KEY:?secret VPS_SSH_KEY ausente}"
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "$VPS_SSH_KEY" > ~/.ssh/id_deploy
+          chmod 600 ~/.ssh/id_deploy
+          ssh-keyscan -p "$VPS_PORT" -t ed25519 "$VPS_HOST" > ~/.ssh/known_hosts.tmp 2>/dev/null
+          test -s ~/.ssh/known_hosts.tmp
+          ACTUAL=$(ssh-keygen -lf ~/.ssh/known_hosts.tmp | awk '{print $2}')
+          if [ "$ACTUAL" != "$VPS_HOST_FINGERPRINT" ]; then
+            echo "Fingerprint do host não confere: $ACTUAL" >&2
+            echo "Esperado: $VPS_HOST_FINGERPRINT" >&2
+            exit 1
+          fi
+          mv ~/.ssh/known_hosts.tmp ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
+
+      - name: Enviar a fonte para a VPS
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_PORT: ${{ secrets.VPS_SSH_PORT }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+        run: |
+          set -euo pipefail
+          scp -i ~/.ssh/id_deploy -P "$VPS_PORT" \
+            -o BatchMode=yes -o StrictHostKeyChecking=yes \
+            /tmp/endcontrol-release.tar.gz \
+            "$VPS_USER@$VPS_HOST:/tmp/endcontrol-$GITHUB_SHA.tar.gz"
+
+      - name: Backup, release e healthcheck na VPS
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_PORT: ${{ secrets.VPS_SSH_PORT }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+        run: |
+          set -euo pipefail
+          ssh -i ~/.ssh/id_deploy -p "$VPS_PORT" \
+            -o BatchMode=yes -o StrictHostKeyChecking=yes \
+            "$VPS_USER@$VPS_HOST" bash -s -- "$GITHUB_SHA" <<'REMOTE'
+          set -euo pipefail
+          umask 077
+          RELEASE_ID="$1"
+          case "$RELEASE_ID" in
+            *[!0-9a-f]*|'') echo "RELEASE_ID inválido" >&2; exit 1 ;;
+          esac
+          test "${#RELEASE_ID}" -eq 40
+          BASE=/opt/endcontrol-site
+          CMS="$BASE/cms"
+          RELEASES="$BASE/releases"
+          SRC="$RELEASES/$RELEASE_ID"
+          ARCHIVE="/tmp/endcontrol-$RELEASE_ID.tar.gz"
+
+          # Falha fechado se este host não for o da stack endcontrol:
+          # nada é alterado antes destas conferências.
+          test -d "$CMS"
+          test -f "$CMS/compose.yml"
+          test -f "$ARCHIVE"
+          docker inspect endcontrol-cms-db >/dev/null
+          docker inspect endcontrol-web >/dev/null
+
+          # Fonte imutável da release, do jeito que o release.sh espera.
+          mkdir -p "$RELEASES"
+          if [ ! -f "$SRC/.deploy-source-ok" ]; then
+            TMP_SRC=$(mktemp -d "$RELEASES/.tmp-$RELEASE_ID-XXXXXX")
+            tar -xzf "$ARCHIVE" -C "$TMP_SRC"
+            test -f "$TMP_SRC/package-lock.json"
+            test -f "$TMP_SRC/deploy/release.sh"
+            touch "$TMP_SRC/.deploy-source-ok"
+            if [ -e "$SRC" ]; then
+              mv "$SRC" "$SRC.incomplete-$(date -u +%Y%m%dT%H%M%SZ)"
+            fi
+            mv "$TMP_SRC" "$SRC"
+          fi
+
+          # Backup consistente de banco, mídia e configuração privada
+          # ANTES de qualquer migration (o release.sh só verifica o
+          # SHA256SUMS, ele não faz o backup).
+          BACKUP_DIR="/var/backups/endcontrol/deploy-$(date -u +%Y%m%dT%H%M%SZ)-${RELEASE_ID:0:7}"
+          install -d -m 700 "$(dirname "$BACKUP_DIR")"
+          install -d -m 700 "$BACKUP_DIR"
+          docker exec endcontrol-cms-db sh -c \
+            'exec mysqldump -uroot -p"$MYSQL_ROOT_PASSWORD" --single-transaction --routines --triggers --events "${MYSQL_DATABASE:-endcontrol_cms}"' \
+            | gzip > "$BACKUP_DIR/db.sql.gz"
+          install -d -m 700 "$BACKUP_DIR/media"
+          docker cp endcontrol-web:/app/storage/media/. "$BACKUP_DIR/media/"
+          tar -czf "$BACKUP_DIR/media.tar.gz" -C "$BACKUP_DIR" media
+          rm -rf "$BACKUP_DIR/media"
+          tar -czf "$BACKUP_DIR/config.tar.gz" -C "$CMS" compose.yml .env .env.app .env.db
+          chmod 600 "$BACKUP_DIR/db.sql.gz" "$BACKUP_DIR/media.tar.gz" "$BACKUP_DIR/config.tar.gz"
+          sha256sum "$BACKUP_DIR/db.sql.gz" "$BACKUP_DIR/media.tar.gz" "$BACKUP_DIR/config.tar.gz" \
+            > "$BACKUP_DIR/SHA256SUMS"
+          chmod 600 "$BACKUP_DIR/SHA256SUMS"
+          sha256sum -c "$BACKUP_DIR/SHA256SUMS"
+          echo "BACKUP_DIR=$BACKUP_DIR"
+
+          RELEASE_ID="$RELEASE_ID" BACKUP_DIR="$BACKUP_DIR" \
+            bash "$SRC/deploy/release.sh"
+          rm -f "$ARCHIVE"
+          echo "DEPLOY_OK $RELEASE_ID"
+          REMOTE
+
+      - name: Verificar o site público
+        run: |
+          set -euo pipefail
+          for url in \
+            https://endcontrol.suporteide.digital/ \
+            https://endcontrol.suporteide.digital/login \
+            https://endcontrol.suporteide.digital/api/health; do
+            ok=0
+            for i in $(seq 1 30); do
+              code=$(curl -s -o /dev/null -w '%{http_code}' -m 20 "$url" || echo 000)
+              if [ "$code" = "200" ]; then ok=1; break; fi
+              echo "$url respondeu $code (tentativa $i)"
+              sleep 10
+            done
+            if [ "$ok" != "1" ]; then
+              echo "Site não respondeu 200: $url" >&2
+              exit 1
+            fi
+            echo "$url 200"
+          done

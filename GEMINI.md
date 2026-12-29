@@ -3,18 +3,19 @@
 > [!CRITICAL]
 > ## 🛡️ MEMÓRIA PERMANENTE DO PROJETO (NUNCA ESQUECER)
 >
-> 1. **🌐 LINK OFICIAL DE PRODUÇÃO E VISUALIZAÇÃO:**
->    - O link oficial do projeto é **ESTRITAMENTE O GITHUB PAGES**:
->      **`https://idedigitalbr.github.io/site-end-controll/`**
->    - **NUNCA MAIS USAR O LINK DA VPS:** `https://endcontrol.suporteide.digital/` (ESTÁ TOTALMENTE DESATIVADO E PROIBIDO).
+> 1. **🌐 PRODUÇÃO ATUAL E DESTINO FUTURO:**
+>    - Corte autorizado e realizado em 2026-11-25: **`https://endcontrol.suporteide.digital/`** é o endereço oficial do site Next.js e CMS.
+>    - GitHub Pages foi **desligado em 2026-12-29** a pedido do usuário. Não reativar.
+>    - A stack `sistema-endcontrol` é outro sistema e permanece fora do escopo.
 >
-> 2. **🚫 ZERO VPS / ZERO DOCKER NA VPS / ZERO SSH:**
->    - O projeto EndControl **NÃO UTILIZA VPS**. Esqueça VPS, containers Docker no servidor e scripts SSH.
->    - O deploy do projeto é 100% nativo do **GitHub Pages**, acionado automaticamente a cada commit/push na branch `main`.
+> 2. **🚀 DEPLOY AUTOMÁTICO NA VPS:**
+>    - Push na `main` dispara `.github/workflows/deploy-vps.yml`, que entra na VPS da stack `endcontrol` (161.97.108.92) pelos segredos `VPS_*`, faz backup de banco, mídia e configuração, e roda `deploy/release.sh`.
+>    - Preservar banco e uploads em volumes próprios; backup atualizado antes das migrações é parte do workflow.
+>    - Consulte `deploy/README.md` para caminhos e rollback.
 >
 > 3. **📱 RELATÓRIOS DO WHATSAPP, NOTION E DOCUMENTAÇÃO:**
->    - Todos os relatórios gerados para cliente no WhatsApp, atualizações no Notion (`DB_IDE`) e changelogs DEVEM exibir unicamente o link do GitHub Pages:
->      `https://idedigitalbr.github.io/site-end-controll/`
+>    - Relatórios atuais devem apontar para `https://endcontrol.suporteide.digital/`.
+>    - Referências ao GitHub Pages em registros antigos são históricas.
 >
 > 4. **🐙 CONFIRMAÇÃO DE REPOSITÓRIO GITHUB (REGRA DE OURO):**
 >    - Sempre solicitar confirmação antes do `git push`:
