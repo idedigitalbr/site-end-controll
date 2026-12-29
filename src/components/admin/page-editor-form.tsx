@@ -9,6 +9,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { publishPage, saveDraftAndPreview, savePageDraft, unpublishPage } from "@/app/(admin)/admin/pages/[id]/actions";
+import { REMOVED_IMAGE_URL } from "@/lib/cms/inline-editor-types";
 import type { EditablePageField, EditableTextField, PageContentPatch } from "@/lib/cms/page-content";
 
 type MediaOption = {
@@ -202,7 +203,7 @@ export function PageEditorForm({
 
   function updateImage(key: string, value: string) {
     setFields((current) => current.map((field) => field.key === key && (field.kind === "image" || field.kind === "backgroundImage")
-      ? { ...field, value }
+      ? { ...field, value, ...(field.kind === "image" && value === REMOVED_IMAGE_URL ? { altText: "" } : {}) }
       : field));
   }
 
@@ -354,7 +355,7 @@ export function PageEditorForm({
               {imageFields.map((field, index) => (
                 <div key={field.key} className="grid gap-3 rounded-md border border-[#e8ecee] bg-[#fcfcfc] p-3 sm:grid-cols-[120px_minmax(0,1fr)]">
                   <div className="grid min-h-24 place-items-center overflow-hidden rounded border border-[#e1e6e8] bg-white">
-                    {field.value ? (
+                    {field.value && field.value !== REMOVED_IMAGE_URL ? (
                       // The source can be a legacy asset or a CMS upload served by this same application.
                       // eslint-disable-next-line @next/next/no-img-element
                       <img src={previewImageUrl(field.value)} alt="" className="max-h-28 w-full object-contain" />
@@ -369,7 +370,8 @@ export function PageEditorForm({
                         aria-label={`Foto ${index + 1}: ${field.label}`}
                         className="h-10 w-full rounded-md border border-[#e1e6e8] bg-white px-3 text-xs font-normal text-[#45535b] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#97b7c0]"
                       >
-                        <option value={field.originalValue}>Imagem atual do site</option>
+                        <option value={field.originalValue}>Imagem original do site</option>
+                        <option value={REMOVED_IMAGE_URL}>Sem imagem (remover)</option>
                         {media.map((asset) => (
                           <option key={asset.id} value={asset.url}>{asset.originalName}</option>
                         ))}
@@ -398,7 +400,7 @@ export function PageEditorForm({
               {backgroundImageFields.map((field, index) => (
                 <div key={field.key} className="grid gap-3 rounded-md border border-[#e8ecee] bg-[#fcfcfc] p-3 sm:grid-cols-[120px_minmax(0,1fr)]">
                   <div className="grid min-h-24 place-items-center overflow-hidden rounded border border-[#e1e6e8] bg-white">
-                    {field.value ? (
+                    {field.value && field.value !== REMOVED_IMAGE_URL ? (
                       // The source can be a legacy asset or a CMS upload served by this same application.
                       // eslint-disable-next-line @next/next/no-img-element
                       <img src={previewImageUrl(field.value)} alt="" className="max-h-28 w-full object-contain" />
@@ -413,6 +415,7 @@ export function PageEditorForm({
                       className="h-10 w-full rounded-md border border-[#e1e6e8] bg-white px-3 text-xs font-normal text-[#45535b] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#97b7c0]"
                     >
                       <option value={field.originalValue}>Imagem original do site</option>
+                      <option value={REMOVED_IMAGE_URL}>Sem imagem (remover)</option>
                       {media.map((asset) => (
                         <option key={asset.id} value={asset.url}>{asset.originalName}</option>
                       ))}

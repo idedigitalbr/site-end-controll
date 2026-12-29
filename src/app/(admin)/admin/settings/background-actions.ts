@@ -2,12 +2,12 @@
 import { revalidatePath } from "next/cache";
 import { db } from "@/db";
 import { globalContentSettings } from "@/db/schema";
-import { requireCmsAdmin } from "@/lib/auth";
+import { requireCmsEditor } from "@/lib/auth";
 import { assertKnownMediaUrls } from "@/lib/cms/media-references";
 import { backgroundFields, normalizeBackgroundContent } from "@/lib/cms/background-content";
 
 export async function saveBackgroundContent(_state: { error?: string; success?: string }, form: FormData): Promise<{ error?: string; success?: string }> {
-  await requireCmsAdmin();
+  await requireCmsEditor();
   let values: Record<string, string>;
   try {
     values = normalizeBackgroundContent(Object.fromEntries(backgroundFields.map(field => [field.key, form.get(field.key)])));

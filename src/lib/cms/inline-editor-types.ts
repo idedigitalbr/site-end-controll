@@ -1,3 +1,7 @@
+// Built-in transparent image used for reversible removal; never an uploaded SVG.
+export const REMOVED_IMAGE_URL = "/assets/cms/empty-image.svg";
+export const EDITABLE_IMAGE_URL_RE = /^(?:\/assets\/cms\/empty-image\.svg|\/media\/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.(?:jpe?g|png|webp|gif|avif))$/i;
+
 export type IndicatorItem = {
   value: string;
   label: string;
@@ -95,6 +99,7 @@ export type EditableImageField = {
   key: string;
   kind: "image";
   selector: string;
+  attribute?: "poster";
   value: string;
   originalValue: string;
   altText: string;

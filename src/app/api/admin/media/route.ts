@@ -41,13 +41,6 @@ async function authorized() {
   return session && canAccessCmsEditor(session.user) ? session : null;
 }
 
-async function authorizedSuperAdmin() {
-  const session = await getCmsSession();
-  if (!session || !canAccessCmsEditor(session.user)) return { status: 401 as const, session: null };
-  if (!canAccessCmsAdmin(session.user)) return { status: 403 as const, session: null };
-  return { status: 200 as const, session };
-}
-
 function jsonNoStore(body: unknown, init: ResponseInit = {}) {
   return NextResponse.json(body, {
     ...init,
@@ -98,9 +91,9 @@ export async function POST(request: Request) {
 
   const uploadScope = String(formData.get("scope") ?? "");
   const isScopedEditorUpload = uploadScope === "client-logo" || uploadScope === "director-media";
-  if (!canAccessCmsAdmin(session.user) && !isScopedEditorUpload) {
+  if (isVideoUpload && !canAccessCmsAdmin(session.user) && !isScopedEditorUpload) {
     return jsonNoStore(
-      { error: "Apenas contas Superadmin podem enviar ou alterar fotografias." },
+      { error: "Envios de vídeo fora dos cartões da equipe exigem uma conta Superadmin." },
       { status: 403 },
     );
   }
@@ -263,17 +256,9 @@ export async function PATCH(request: Request) {
     return jsonNoStore({ error: sameOrigin.reason || "Origem não autorizada." }, { status: 403 });
   }
 
-  const authCheck = await authorizedSuperAdmin();
-  if (!authCheck.session) {
-    return jsonNoStore(
-      {
-        error:
-          authCheck.status === 403
-            ? "Apenas contas Superadmin podem enviar ou alterar imagens."
-            : "Acesso administrativo necessário.",
-      },
-      { status: authCheck.status },
-    );
+  const session = await authorized();
+  if (!session) {
+    return jsonNoStore({ error: "Acesso administrativo necessário." }, { status: 401 });
   }
 
   let body: unknown;
@@ -300,11 +285,14 @@ export async function PATCH(request: Request) {
   }
 
   const [asset] = await db
-    .select({ id: mediaAssets.id })
+    .select({ id: mediaAssets.id, mimeType: mediaAssets.mimeType })
     .from(mediaAssets)
     .where(eq(mediaAssets.id, id))
     .limit(1);
   if (!asset) return jsonNoStore({ error: "Imagem não encontrada." }, { status: 404 });
+  if (!asset.mimeType.startsWith("image/") && !canAccessCmsAdmin(session.user)) {
+    return jsonNoStore({ error: "Apenas contas Superadmin podem gerenciar vídeos na biblioteca." }, { status: 403 });
+  }
   await db.update(mediaAssets).set({ altText }).where(eq(mediaAssets.id, id));
   return jsonNoStore({ success: true });
 }
@@ -315,19 +303,10 @@ export async function DELETE(request: Request) {
     return jsonNoStore({ error: sameOrigin.reason || "Origem não autorizada." }, { status: 403 });
   }
 
-  const authCheck = await authorizedSuperAdmin();
-  if (!authCheck.session) {
-    return jsonNoStore(
-      {
-        error:
-          authCheck.status === 403
-            ? "Apenas contas Superadmin podem enviar ou alterar imagens."
-            : "Acesso administrativo necessário.",
-      },
-      { status: authCheck.status },
-    );
+  const session = await authorized();
+  if (!session) {
+    return jsonNoStore({ error: "Acesso administrativo necessário." }, { status: 401 });
   }
-  const session = authCheck.session;
 
   const rate = checkRateLimit(`media:delete:${session.user.id}`, 30, 60_000);
   if (!rate.allowed) {
@@ -352,11 +331,14 @@ export async function DELETE(request: Request) {
   }
 
   const [asset] = await db
-    .select({ id: mediaAssets.id, fileName: mediaAssets.fileName, sourcePath: mediaAssets.sourcePath })
+    .select({ id: mediaAssets.id, fileName: mediaAssets.fileName, sourcePath: mediaAssets.sourcePath, mimeType: mediaAssets.mimeType })
     .from(mediaAssets)
     .where(eq(mediaAssets.id, id))
     .limit(1);
   if (!asset) return jsonNoStore({ error: "Imagem não encontrada." }, { status: 404 });
+  if (!asset.mimeType.startsWith("image/") && !canAccessCmsAdmin(session.user)) {
+    return jsonNoStore({ error: "Apenas contas Superadmin podem gerenciar vídeos na biblioteca." }, { status: 403 });
+  }
   if (asset.sourcePath) {
     return jsonNoStore(
       { error: "As imagens originais fazem parte do site e não podem ser excluídas. Você pode substituí-las no editor." },

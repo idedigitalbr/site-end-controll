@@ -119,53 +119,6 @@ export async function POST(request: Request) {
     const currentFields = hydrateEditableFields(source, currentPublishedContent, page.routePath);
     const currentByKey = new Map(currentFields.map((field) => [field.key, field]));
 
-    const touchedMedia = content.some((patch) => {
-      const current = currentByKey.get(patch.key);
-      if (patch.kind === "image") {
-        if (current?.kind !== "image") return true;
-        if (patch.value !== current.value || patch.altText !== current.altText) return true;
-        if (current.editorPhotoLocked && (patch.objectPosition ?? "") !== (current.objectPosition ?? "")) {
-          return true;
-        }
-        return false;
-      }
-      if (patch.kind === "backgroundImage") {
-        if (current?.kind !== "backgroundImage") return true;
-        return patch.value !== current.value;
-      }
-      if (patch.kind === "homeSolutions") {
-        if (current?.kind !== "homeSolutions") return true;
-        const currentByRoute = new Map(current.value.map((item) => [item.routePath, item]));
-        return patch.value.some((item) => {
-          const prev = currentByRoute.get(item.routePath);
-          if (!prev) return true;
-          return item.image !== prev.image || item.imageAlt !== prev.imageAlt;
-        });
-      }
-      if (patch.kind === "cardList") {
-        if (current?.kind !== "cardList") return true;
-        const currentBySource = new Map(current.value.map((item) => [item.sourceIndex, item]));
-        return patch.value.some((item) => {
-          const prev = currentBySource.get(item.sourceIndex) ?? current.originalValue[item.sourceIndex];
-          if (!item.image && !prev?.image) return false;
-          if (!item.image || !prev?.image) return true;
-          if (item.image.src !== prev.image.src || item.image.alt !== prev.image.alt) return true;
-          if (current.editorPhotoLocked && (item.image.objectPosition ?? "") !== (prev.image.objectPosition ?? "")) {
-            return true;
-          }
-          return false;
-        });
-      }
-      return false;
-    });
-
-    if (touchedMedia) {
-      return jsonNoStore(
-        { ok: false, error: "Apenas contas Superadmin podem alterar fotografias e imagens." },
-        { status: 403 },
-      );
-    }
-
     const touchedSectionOrder = content.some((patch) => {
       if (patch.kind !== "sectionOrder") return false;
       const current = currentByKey.get(patch.key);

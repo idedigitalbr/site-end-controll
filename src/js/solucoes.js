@@ -368,7 +368,7 @@ function bootstrapSolutions() {
       ? cardOverride.image.trim()
       : '';
     const image = cardImageOverride || (typeof publishedContent?.imageUrl === 'string'
-      && /^\/media\/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.(?:jpe?g|png|webp|gif|avif)$/i.test(publishedContent.imageUrl)
+      && (publishedContent.imageUrl === '/assets/cms/empty-image.svg' || /^\/media\/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.(?:jpe?g|png|webp|gif|avif)$/i.test(publishedContent.imageUrl))
       ? publishedContent.imageUrl
       : sourceService.image);
     const imageAlt = (typeof cardOverride?.imageAlt === 'string' && cardOverride.imageAlt.trim())
@@ -889,7 +889,7 @@ function bootstrapSolutions() {
     highlightCard.dataset.activeSolutionRoute = data.cmsRoutePath || '';
     if (cardImage.dataset.ecRepositioning !== 'true') {
       if (cardImage.getAttribute('src') !== data.image) cardImage.src = data.image;
-      cardImage.alt = data.imageAlt || data.title;
+      cardImage.alt = data.image === '/assets/cms/empty-image.svg' ? '' : data.imageAlt || data.title;
       cardImage.style.objectPosition = data.objectPosition || '';
     }
     cardImage.dataset.ecSolImage = data.cmsRoutePath || '';

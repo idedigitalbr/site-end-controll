@@ -1,4 +1,5 @@
 import {
+  EDITABLE_IMAGE_URL_RE,
   isSafeEditableLink,
   isValidObjectPosition,
   replaceLastCssUrl,
@@ -18,8 +19,7 @@ import {
   stripRichTextToPlain,
 } from "@/lib/cms/rich-text";
 
-export const ALLOWED_MEDIA_URL_RE =
-  /^\/media\/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.(?:jpe?g|png|webp|gif|avif)$/i;
+export const ALLOWED_MEDIA_URL_RE = EDITABLE_IMAGE_URL_RE;
 export const ALLOWED_VIDEO_URL_RE =
   /^\/media\/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.(?:mp4|webm|mov)$/i;
 
@@ -665,16 +665,17 @@ export function applyFieldsToLiveDom(
     }
   });
 
-  document.querySelectorAll<HTMLImageElement>("img[data-ec-image-key]").forEach((img) => {
+  document.querySelectorAll<HTMLImageElement | HTMLVideoElement>("img[data-ec-image-key], video[data-ec-image-key]").forEach((img) => {
     const key = img.getAttribute("data-ec-image-key");
     if (!key) return;
     const field = fieldsByKey.get(key);
     if (field?.kind !== "image") return;
-    const currentSrc = img.getAttribute("src") ?? "";
+    const attribute = field.attribute ?? "src";
+    const currentSrc = img.getAttribute(attribute) ?? "";
     if (currentSrc !== field.value) {
-      img.setAttribute("src", field.value);
+      img.setAttribute(attribute, field.value);
     }
-    if ((img.getAttribute("alt") ?? "") !== field.altText) {
+    if (attribute !== "poster" && (img.getAttribute("alt") ?? "") !== field.altText) {
       img.setAttribute("alt", field.altText);
     }
     if (img.dataset.ecRepositioning === "true") return;
