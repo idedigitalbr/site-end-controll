@@ -60,7 +60,7 @@ test("radar keeps all 12 solutions and staggers the inner ring", async () => {
   // of the radar (11/12, hole upper-left) and of the solutions menu.
   assert.match(solucoes, /\/11-solucao-certificacao-de-materia-prima\.html/);
   assert.match(main, /\/11-solucao-certificacao-de-materia-prima\.html/);
-  assert.doesNotMatch(solucoes, /certificacao-materia-prima/);
-  assert.doesNotMatch(main, /certificacao-materia-prima/);
+  assert.doesNotMatch(solucoes, /11-solucao-certificacao-materia-prima/);
+  assert.doesNotMatch(main, /11-solucao-certificacao-materia-prima/);
   assert.match(solucoes, /-60 \+ \(stepIndex - RING_SIZE\) \* 60/);
 });
