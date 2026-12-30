@@ -34,3 +34,33 @@ test("overlay resolves non-interactive hero areas to the active slide", async ()
   // Text, links and buttons (carousel arrows, CTAs) must keep priority.
   assert.match(tsx, /"a, button, \.hero-benefits-bar,/);
 });
+
+test("image overlay does not block arrows or elements behind the photo", async () => {
+  const css = await readFile(
+    new URL(
+      "../../src/components/public/inline-editor/inline-editor.css",
+      import.meta.url,
+    ),
+    "utf8",
+  );
+  assert.match(css, /\.ec-ie-image-overlay \{[^}]*pointer-events: none;/);
+  assert.match(css, /\.ec-ie-floating-pill \{\s*pointer-events: auto;/);
+});
+
+test("radar keeps all 12 solutions and staggers the inner ring", async () => {
+  const solucoes = await readFile(
+    new URL("../../src/js/solucoes.js", import.meta.url),
+    "utf8",
+  );
+  const main = await readFile(
+    new URL("../../src/js/main.js", import.meta.url),
+    "utf8",
+  );
+  // The published route has "de"; without it Certificação was filtered out
+  // of the radar (11/12, hole upper-left) and of the solutions menu.
+  assert.match(solucoes, /\/11-solucao-certificacao-de-materia-prima\.html/);
+  assert.match(main, /\/11-solucao-certificacao-de-materia-prima\.html/);
+  assert.doesNotMatch(solucoes, /certificacao-materia-prima/);
+  assert.doesNotMatch(main, /certificacao-materia-prima/);
+  assert.match(solucoes, /-60 \+ \(stepIndex - RING_SIZE\) \* 60/);
+});
