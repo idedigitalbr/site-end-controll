@@ -634,19 +634,22 @@ html[data-ec-ie-editing="true"] #sobre-2 .about-media-wrapper .about-dual-nav-bt
 }
 
 /* Floating Overlays on Page */
+/* The overlay frame itself must not capture the mouse: covering the whole
+   photo blocked carousel arrows and elements behind it and trapped the
+   hover selection. Only the pill with the action buttons is interactive. */
 .ec-ie-image-overlay {
   position: fixed;
   z-index: 99945;
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(0, 0, 0, 0.56);
-  backdrop-filter: blur(2px);
+  background: rgba(0, 0, 0, 0.18);
   border-radius: 8px;
-  pointer-events: auto;
+  pointer-events: none;
 }
 
 .ec-ie-floating-pill {
+  pointer-events: auto;
   display: flex;
   align-items: center;
   gap: 4px;
