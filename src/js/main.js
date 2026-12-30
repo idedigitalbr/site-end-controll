@@ -140,7 +140,7 @@
       '8': '/8-solucao-inspecao-e-adequacao-normativa.html',
       '9': '/9-solucao-calibracao-de-instrumentos.html',
       '10': '/10-solucao-trepanacao-hot-tapping.html',
-      '11': '/11-solucao-certificacao-materia-prima.html',
+      '11': '/11-solucao-certificacao-de-materia-prima.html',
       '12': '/12-solucao-consultoria-e-assessoria-tecnica.html'
     };
     const visibleGroups = groups.map(function (group) {
