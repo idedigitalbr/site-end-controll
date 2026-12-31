@@ -183,7 +183,7 @@ export const defaultHomeSolutionCards: HomeSolutionCardItem[] = [
     objectPosition: "",
   },
   {
-    routePath: "/11-solucao-certificacao-materia-prima.html",
+    routePath: "/11-solucao-certificacao-de-materia-prima.html",
     tag: "MATERIAIS",
     category: "CONTROLE DE QUALIDADE & LABORATÓRIO",
     title: "Certificação de Matéria-Prima",

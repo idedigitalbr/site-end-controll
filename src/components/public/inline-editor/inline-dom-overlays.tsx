@@ -906,6 +906,26 @@ export function InlineDomOverlays() {
       return;
     }
 
+    // Hero slides sit under the content wrapper (z-index 5) and hero.css
+    // disables pointer events on the slider, so hovering the hero rarely
+    // targets the <img> itself. When the pointer is over a non-interactive
+    // area of the hero, resolve to the active slide so its image controls
+    // (Mover/Trocar/Restaurar) appear like on any other photo.
+    const resolveHeroActiveImage = (el: Element): HTMLImageElement | null => {
+      if (
+        el.closest(
+          "a, button, .hero-benefits-bar, [data-ec-richtext-key], [data-ec-text-fields], [data-ec-sol-field], [data-ec-card-slot-fields], [data-ec-link-key], [data-ec-global-text], [data-ec-global-link], [data-ec-managed]",
+        )
+      ) {
+        return null;
+      }
+      const hero = el.closest(".hero-static-container");
+      if (!hero) return null;
+      return hero.querySelector(
+        "img.hero-bg-photo.active[data-ec-image-key]",
+      ) as HTMLImageElement | null;
+    };
+
     const handleMouseOver = (event: MouseEvent) => {
       if (isEditorUiTarget(event.target)) return;
       if (!(event.target instanceof Element)) return;
@@ -916,7 +936,8 @@ export function InlineDomOverlays() {
       );
       const rawImg = overText
         ? null
-        : (el.closest("img[data-ec-image-key], img[data-ec-sol-image]") as HTMLImageElement | null);
+        : ((el.closest("img[data-ec-image-key], img[data-ec-sol-image]") as HTMLImageElement | null) ??
+          resolveHeroActiveImage(el));
       const isLockedForRole =
         !bootstrap.canEditMedia &&
         rawImg?.getAttribute("data-ec-editor-photo-locked") === "true";
@@ -1108,8 +1129,12 @@ export function InlineDomOverlays() {
         }
       }
 
-      // Image click (Home Solutions showcase or standard image)
-      const imageEl = targetEl.closest("img[data-ec-image-key], img[data-ec-sol-image]") as HTMLImageElement | null;
+      // Image click (Home Solutions showcase or standard image). The hero
+      // fallback mirrors handleMouseOver: clicking a non-interactive hero
+      // area opens the active slide, since the content wrapper covers it.
+      const imageEl =
+        (targetEl.closest("img[data-ec-image-key], img[data-ec-sol-image]") as HTMLImageElement | null) ??
+        resolveHeroActiveImage(targetEl);
       if (imageEl) {
         const solRoute = imageEl.getAttribute("data-ec-sol-image");
         if (solRoute && homeSolutionsField?.kind === "homeSolutions") {

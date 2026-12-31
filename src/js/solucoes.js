@@ -220,7 +220,7 @@ function bootstrapSolutions() {
     '/8-solucao-inspecao-e-adequacao-normativa.html',
     '/9-solucao-calibracao-de-instrumentos.html',
     '/10-solucao-trepanacao-hot-tapping.html',
-    '/11-solucao-certificacao-materia-prima.html',
+    '/11-solucao-certificacao-de-materia-prima.html',
     '/12-solucao-consultoria-e-assessoria-tecnica.html',
     '/6-solucao-elaboracao-de-projetos-mecanicos.html'
   ];
@@ -399,9 +399,12 @@ function bootstrapSolutions() {
       objectPosition,
       url: sourceService.cmsRoutePath.replace(/^\/+/, ''),
       ring: ringIndex === 0 ? 'outer' : 'inner',
+      // Inner ring is staggered 30deg from the outer ring (see the source
+      // data angles: outer -90/-30/30..., inner -60/0/60...), otherwise
+      // inner nodes line up radially behind outer ones.
       angle: ringIndex === 0
         ? -90 + stepIndex * 60
-        : -90 + (stepIndex - RING_SIZE) * 60
+        : -60 + (stepIndex - RING_SIZE) * 60
     };
   });
 

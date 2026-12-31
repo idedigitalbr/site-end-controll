@@ -233,8 +233,8 @@ html[data-ec-ie-editing="true"] #sobre-2 .about-media-wrapper .about-dual-nav-bt
   z-index: 99990;
   display: flex;
   align-items: flex-end;
-  min-width: 72px;
-  min-height: 48px;
+  min-width: 104px;
+  min-height: 60px;
   padding: 8px;
 }
 
@@ -259,6 +259,7 @@ html[data-ec-ie-editing="true"] #sobre-2 .about-media-wrapper .about-dual-nav-bt
 }
 
 .ec-ie-toggle-wrap:hover .ec-ie-toggle-btn,
+.ec-ie-toggle-wrap:focus-within .ec-ie-toggle-btn,
 .ec-ie-toggle-btn:focus-visible {
   opacity: 1;
   transform: translateX(0);
@@ -290,11 +291,12 @@ html[data-ec-ie-editing="true"] #sobre-2 .about-media-wrapper .about-dual-nav-bt
 }
 
 .ec-ie-toggle-dot {
-  width: 8px;
-  height: 8px;
+  width: 12px;
+  height: 12px;
   border-radius: 9999px;
-  background: rgba(148, 163, 184, 0.35);
-  margin: 0 0 4px 4px;
+  background: #00ace4;
+  box-shadow: 0 0 0 3px rgba(0, 172, 228, 0.3), 0 2px 8px rgba(0, 0, 0, 0.35);
+  margin: 0 0 6px 6px;
   pointer-events: none;
 }
 
@@ -632,19 +634,22 @@ html[data-ec-ie-editing="true"] #sobre-2 .about-media-wrapper .about-dual-nav-bt
 }
 
 /* Floating Overlays on Page */
+/* The overlay frame itself must not capture the mouse: covering the whole
+   photo blocked carousel arrows and elements behind it and trapped the
+   hover selection. Only the pill with the action buttons is interactive. */
 .ec-ie-image-overlay {
   position: fixed;
   z-index: 99945;
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(0, 0, 0, 0.56);
-  backdrop-filter: blur(2px);
+  background: rgba(0, 0, 0, 0.18);
   border-radius: 8px;
-  pointer-events: auto;
+  pointer-events: none;
 }
 
 .ec-ie-floating-pill {
+  pointer-events: auto;
   display: flex;
   align-items: center;
   gap: 4px;
@@ -2489,6 +2494,14 @@ html[data-ec-ie-editing="true"] .endo-acc-panel:focus-within .endo-acc-card__ext
 /* Visible decorative photos remain selectable without changing public hit targets. */
 html[data-ec-ie-editing="true"] .ec-bento-sidebar-photo-wrap img[data-ec-image-key],
 html[data-ec-ie-editing="true"] .solucoes-bg-image img[data-ec-image-key] {
+  pointer-events: auto !important;
+}
+/* Hero slides: hero.css disables pointer events on the slider/photos, so in
+   edit mode re-enable only the active slide (inactive ones are opacity 0 and
+   must not intercept the mouse). The content wrapper still covers the text
+   side; the overlay fallback in inline-dom-overlays.tsx covers that area. */
+html[data-ec-ie-editing="true"] #heroBgSlider,
+html[data-ec-ie-editing="true"] .hero-bg-photo.active[data-ec-image-key] {
   pointer-events: auto !important;
 }
 html[data-ec-ie-editing="true"] .ec-bento-sidebar-photo-fade,
