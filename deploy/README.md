@@ -37,3 +37,5 @@ the CMS database or uploads when rolling back. Subsequent deploys must additiona
 back up the live MySQL database and uploaded media consistently before migrations.
 
 Do not run the initial bootstrap workflow against an existing production database.
+
+Deploy credentials must be restricted to trusted production workflows. For repositories accepting untrusted same-repository contributors, move SSH credentials to a protected GitHub production environment restricted to main before admitting those contributors; step conditions alone are not an authorization boundary. Failed release transfers are removed from their unique staging directory; backup and release history remain intact. A network interruption during upload may require manual cleanup of that attempt's directory only.

@@ -17,7 +17,7 @@ permissions:
 # Nunca cancelar um deploy no meio: enfileira o próximo.
 concurrency:
   group: deploy-endcontrol-${{ github.event_name == 'pull_request' && github.ref || 'vps' }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   deploy:
@@ -110,7 +110,7 @@ jobs:
           DOCKER_ROOT=$(docker info --format '{{.DockerRootDir}}')
           # Reserva conservadora para a transferência, a extração da imagem e folga.
           REQUIRED=$(($1 + 2 * $2 + 1073741824))
-          for path in /tmp "$DOCKER_ROOT"; do
+          for path in /tmp "$DOCKER_ROOT" /opt/endcontrol-site /var/backups; do
             FREE=$(df -PB1 "$path" | awk 'NR == 2 {print $4}')
             test "$FREE" -ge "$REQUIRED" || { echo "Espaço insuficiente em $path"; exit 1; }
           done
@@ -146,6 +146,8 @@ jobs:
           STAGE="/tmp/endcontrol-$RELEASE_ID-$2-$3"
           ARCHIVE="$STAGE/source.tar.gz"
           IMAGE_ARCHIVE="$STAGE/image.tar.gz"
+          # Limpa apenas a transferência desta tentativa, inclusive se a release falhar.
+          trap 'rm -f -- "$ARCHIVE" "$IMAGE_ARCHIVE" "$STAGE/image-id" "$STAGE/image-size" "$STAGE/SHA256SUMS" || true; rmdir "$STAGE" 2>/dev/null || true' EXIT
 
           # Falha fechado se este host não for o da stack endcontrol:
           # nada é alterado antes destas conferências.
@@ -196,8 +198,6 @@ jobs:
           RELEASE_ID="$RELEASE_ID" BACKUP_DIR="$BACKUP_DIR" \
             IMAGE_ARCHIVE="$IMAGE_ARCHIVE" EXPECTED_IMAGE_ID="$EXPECTED_IMAGE_ID" \
             bash "$SRC/deploy/release.sh"
-          rm -f "$ARCHIVE" "$IMAGE_ARCHIVE" "$STAGE/image-id" "$STAGE/image-size" "$STAGE/SHA256SUMS"
-          rmdir "$STAGE"
           echo "DEPLOY_OK $RELEASE_ID"
           REMOTE
 
