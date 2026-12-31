@@ -226,7 +226,7 @@ jobs:
           done
 
   incident-diagnose:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.head_commit.message == 'incident diagnose remaining published page incompatibility'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.head_commit.message == 'incident identify historical text selector'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -297,9 +297,13 @@ jobs:
               try {normalizePageContentPatches([item],fields);}
               catch(e) {
                 const field=fields.find(f=>f.key===item.key);
-                const key=typeof item.key==="string"&&/^[A-Za-z0-9:_-]{1,100}$/.test(item.key)?item.key:"[nonstandard]";
+                const key=typeof item.key==="string"&&/^text:[A-Za-z0-9:_#().> -]{1,500}$/.test(item.key)?item.key:"[nonstandard]";
                 const message=String(e?.message??"error").replace(/[^\p{L}\p{N} .,;:()!/?_-]/gu,"").slice(0,200);
                 console.log("INVALID_PATCH",JSON.stringify({key,kind:item.kind,field:field?.kind??"missing",arraySize:Array.isArray(item.value)?item.value.length:null,message}));
+                if(key!=="[nonstandard]") {
+                  const selector=key.replace(/^text:/,"").replace(/:\d+$/,"");
+                  for(const candidate of fields.filter(f=>f.selector===selector||f.selector?.startsWith(selector+" >")||selector.startsWith((f.selector??"")+" >")).slice(0,20)) console.log("NEARBY_FIELD",JSON.stringify({key:candidate.key,kind:candidate.kind,sameValue:typeof item.value==="string"&&item.value===candidate.originalValue}));
+                }
                 if(Array.isArray(item.value)) {
                   for(const [index,entry] of item.value.entries()){
                     if(!entry||typeof entry!=="object")continue;
