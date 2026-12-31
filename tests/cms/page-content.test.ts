@@ -243,3 +243,23 @@ test("read-only fallback preserves unrelated published fields and intentional em
   assert.ok(rendered.markup.includes(url));
   assert.ok(!rendered.markup.includes("Texto original do serviço."));
 });
+
+
+test("preserves historical video fallback text while editing the new poster image", () => {
+  const html = '<html><body><main><section><video poster="/assets/poster.jpg">\n<source src="/assets/video.mp4" type="video/mp4">\nTexto de compatibilidade original.\n</video></section></main></body></html>';
+  const route = "/sobre-nos.html";
+  const fields = editableFieldsForRoute(html, route);
+  const poster = fields.find((field) => field.kind === "image" && field.selector.endsWith("video:nth-of-type(1)"));
+  assert.ok(poster && poster.kind === "image");
+  const historicKey = `text:${poster.selector}:1`;
+  const mediaUrl = "/media/550e8400-e29b-41d4-a716-446655440000.webp";
+  const patches = [
+    { key: historicKey, kind: "text", value: "Fallback personalizado pelo cliente." },
+    { key: poster.key, kind: "image", value: mediaUrl, altText: "" },
+  ];
+  const rendered = applyContentPatches(html, patches, route);
+  assert.ok(rendered.includes(`poster="${mediaUrl}"`));
+  assert.ok(rendered.includes("Fallback personalizado pelo cliente."));
+  const editor = applyContentPatchesWithInlineAnnotations(html, patches, route);
+  assert.ok(editor.fields.some((field) => field.kind === "text" && field.key === historicKey && field.value === "Fallback personalizado pelo cliente."));
+});
