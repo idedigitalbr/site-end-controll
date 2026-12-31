@@ -21,6 +21,8 @@ concurrency:
 
 jobs:
   deploy:
+    # Contenção: não publicar antes de validar todas as páginas existentes.
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -222,3 +224,98 @@ jobs:
             fi
             echo "$url 200"
           done
+
+  incident-diagnose:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.head_commit.message == 'incident diagnose remaining published page incompatibility'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Configurar SSH com verificação de host
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_PORT: ${{ secrets.VPS_SSH_PORT }}
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          # Fingerprint da chave ed25519 da VPS da stack endcontrol
+          # (161.97.108.92, conforme AGENTS.md do repo), conferido em
+          # 2026-12-29. Se o host mudar, o deploy falha fechado aqui.
+          VPS_HOST_FINGERPRINT: SHA256:8t59KrIspxmOiPKsLydWUMDMVnrJ/NKRSio5dpEDovE
+        run: |
+          set -euo pipefail
+          : "${VPS_HOST:?secret VPS_HOST ausente}"
+          : "${VPS_PORT:?secret VPS_SSH_PORT ausente}"
+          : "${VPS_SSH_KEY:?secret VPS_SSH_KEY ausente}"
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "$VPS_SSH_KEY" > ~/.ssh/id_deploy
+          chmod 600 ~/.ssh/id_deploy
+          ssh-keyscan -p "$VPS_PORT" -t ed25519 "$VPS_HOST" > ~/.ssh/known_hosts.tmp 2>/dev/null
+          test -s ~/.ssh/known_hosts.tmp
+          ACTUAL=$(ssh-keygen -lf ~/.ssh/known_hosts.tmp | awk '{print $2}')
+          if [ "$ACTUAL" != "$VPS_HOST_FINGERPRINT" ]; then
+            echo "Fingerprint do host não confere: $ACTUAL" >&2
+            echo "Esperado: $VPS_HOST_FINGERPRINT" >&2
+            exit 1
+          fi
+          mv ~/.ssh/known_hosts.tmp ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
+
+      - name: Diagnóstico somente leitura da página Sobre Nós
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_PORT: ${{ secrets.VPS_SSH_PORT }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+        run: |
+          set -euo pipefail
+          ssh -i ~/.ssh/id_deploy -p "$VPS_PORT" \
+            -o BatchMode=yes -o StrictHostKeyChecking=yes \
+            "$VPS_USER@$VPS_HOST" bash -s <<'REMOTE'
+          set -euo pipefail
+          cd /opt/endcontrol-site/cms
+          printf 'ACTIVE_IMAGE='
+          docker inspect -f '{{.Config.Image}}' endcontrol-web
+          docker image inspect endcontrol-next:7a9009e5bcae64e714c1fdb1bac011db83229d59 >/dev/null
+          docker run --rm -i --network endcontrol_default --env-file .env.app --memory 768m \
+            --mount type=volume,source=endcontrol_cms_media,target=/app/storage/media,readonly \
+            endcontrol-next:7a9009e5bcae64e714c1fdb1bac011db83229d59 node --import tsx --input-type=module <<'JS'
+          import mysql from "mysql2/promise";
+          import {readFile} from "node:fs/promises";
+          import {editableFieldsForRoute,normalizePageContentPatches,applyContentPatches,applyContentPatchesWithInlineAnnotations,resolveCmsTemplatePath} from "./src/lib/cms/page-content.ts";
+          import {sitePages} from "./src/lib/site-inventory.ts";
+          const conn=await mysql.createConnection(process.env.DATABASE_URL);
+          try {
+            await conn.query("START TRANSACTION READ ONLY");
+            const [rows]=await conn.query("SELECT p.route_path,p.template_path,p.published_version_id,v.content,v.status AS version_status FROM pages p JOIN page_versions v ON v.id=p.published_version_id WHERE p.route_path='/sobre-nos.html'");
+            if(rows.length!==1)throw new Error("unexpected about page count");
+            const row=rows[0];
+            const template=resolveCmsTemplatePath(row.template_path,sitePages.map(p=>p.routePath),row.route_path);
+            console.log("ROUTE",row.route_path,"TEMPLATE",template,"STATUS",row.version_status);
+            const html=(await readFile(template==="/"?"index.html":template.slice(1),"utf8")).replace(/^\uFEFF/,"");
+            const content=typeof row.content==="string"?JSON.parse(row.content):row.content;
+            const fields=editableFieldsForRoute(html,row.route_path);
+            console.log("PATCH_COUNT",content.length,"FIELD_COUNT",fields.length);
+            for(const item of content) {
+              try {normalizePageContentPatches([item],fields);}
+              catch(e) {
+                const field=fields.find(f=>f.key===item.key);
+                const key=typeof item.key==="string"&&/^[A-Za-z0-9:_-]{1,100}$/.test(item.key)?item.key:"[nonstandard]";
+                const message=String(e?.message??"error").replace(/[^\p{L}\p{N} .,;:()!/?_-]/gu,"").slice(0,200);
+                console.log("INVALID_PATCH",JSON.stringify({key,kind:item.kind,field:field?.kind??"missing",arraySize:Array.isArray(item.value)?item.value.length:null,message}));
+                if(Array.isArray(item.value)) {
+                  for(const [index,entry] of item.value.entries()){
+                    if(!entry||typeof entry!=="object")continue;
+                    const src=entry.src??entry.image;
+                    if(typeof src==="string"){
+                      const original=Array.isArray(field?.originalValue)&&field.originalValue.some(v=>v?.src===src||v?.image===src);
+                      console.log("ENTRY",index,"type",entry.mediaType??"unknown","source",src.startsWith("/media/")?"media":original?"current-original":"legacy-or-other");
+                    }
+                  }
+                }
+              }
+            }
+            for(const [name,check] of [["normalize",()=>normalizePageContentPatches(content,fields)],["render",()=>applyContentPatches(html,content,row.route_path)],["annotate",()=>applyContentPatchesWithInlineAnnotations(html,content,row.route_path)]]){
+              try{check();console.log(name,"OK");}catch(e){console.log(name,"FAIL",String(e?.message??"error").replace(/[^\p{L}\p{N} .,;:()!/?_-]/gu,"").slice(0,200));}
+            }
+            await conn.query("ROLLBACK");
+          }finally{await conn.end()}
+          JS
+          REMOTE
