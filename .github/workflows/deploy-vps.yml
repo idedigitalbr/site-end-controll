@@ -7,6 +7,8 @@ on:
   push:
     branches:
       - main
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -14,7 +16,7 @@ permissions:
 
 # Nunca cancelar um deploy no meio: enfileira o próximo.
 concurrency:
-  group: deploy-endcontrol-vps
+  group: deploy-endcontrol-${{ github.event_name == 'pull_request' && github.ref || 'vps' }}
   cancel-in-progress: false
 
 jobs:
@@ -31,19 +33,34 @@ jobs:
           node-version: 22
           cache: npm
 
-      # Teste rápido do CMS. O build completo roda na VPS dentro do
-      # release.sh (builder limitado), então não duplicamos o build aqui.
+      # Testes e build completos no runner hospedado do GitHub.
       - name: Testes do CMS
         run: |
           npm ci --no-audit --no-fund
           npm run test:cms
 
-      - name: Empacotar a fonte do commit
+      - name: Empacotar a fonte e construir a imagem no GitHub
         run: |
-          git archive --format=tar.gz -o /tmp/endcontrol-release.tar.gz HEAD
-          sha256sum /tmp/endcontrol-release.tar.gz
+          set -euo pipefail
+          umask 077
+          STAGE="/tmp/endcontrol-$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          mkdir -p "$STAGE/source"
+          git archive --format=tar.gz -o "$STAGE/source.tar.gz" HEAD
+          tar -xzf "$STAGE/source.tar.gz" -C "$STAGE/source"
+          docker buildx build --platform linux/amd64 --load \
+            --tag "endcontrol-next:$GITHUB_SHA" \
+            --label io.idedigital.deploy.project=endcontrol \
+            --label "io.idedigital.deploy.release=$GITHUB_SHA" \
+            -f "$STAGE/source/deploy/Dockerfile" "$STAGE/source"
+          docker image inspect --format '{{.Id}}' "endcontrol-next:$GITHUB_SHA" > "$STAGE/image-id"
+          docker image inspect --format '{{.Size}}' "endcontrol-next:$GITHUB_SHA" > "$STAGE/image-size"
+          if [ "$GITHUB_REF" = refs/heads/main ] && [ "$GITHUB_EVENT_NAME" != pull_request ]; then
+            docker save "endcontrol-next:$GITHUB_SHA" | gzip -1 > "$STAGE/image.tar.gz"
+            (cd "$STAGE" && sha256sum source.tar.gz image.tar.gz image-id image-size > SHA256SUMS)
+          fi
 
       - name: Configurar SSH com verificação de host
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
           VPS_PORT: ${{ secrets.VPS_SSH_PORT }}
@@ -72,19 +89,39 @@ jobs:
           mv ~/.ssh/known_hosts.tmp ~/.ssh/known_hosts
           chmod 600 ~/.ssh/known_hosts
 
-      - name: Enviar a fonte para a VPS
+      - name: Enviar imagem pronta e fonte à VPS
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
           VPS_PORT: ${{ secrets.VPS_SSH_PORT }}
           VPS_USER: ${{ secrets.VPS_USER }}
         run: |
           set -euo pipefail
-          scp -i ~/.ssh/id_deploy -P "$VPS_PORT" \
+          STAGE="/tmp/endcontrol-$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          PAYLOAD_SIZE=$(du -sb "$STAGE/source.tar.gz" "$STAGE/image.tar.gz" | awk '{s+=$1} END {print s}')
+          IMAGE_SIZE=$(cat "$STAGE/image-size")
+          ssh -i ~/.ssh/id_deploy -p "$VPS_PORT" \
             -o BatchMode=yes -o StrictHostKeyChecking=yes \
-            /tmp/endcontrol-release.tar.gz \
-            "$VPS_USER@$VPS_HOST:/tmp/endcontrol-$GITHUB_SHA.tar.gz"
+            "$VPS_USER@$VPS_HOST" bash -s -- "$PAYLOAD_SIZE" "$IMAGE_SIZE" <<'PREFLIGHT'
+          set -euo pipefail
+          test -f /opt/endcontrol-site/cms/compose.yml
+          docker inspect endcontrol-cms-db endcontrol-web >/dev/null
+          test "$(docker info --format '{{.Architecture}}')" = x86_64
+          DOCKER_ROOT=$(docker info --format '{{.DockerRootDir}}')
+          # Reserva conservadora para a transferência, a extração da imagem e folga.
+          REQUIRED=$(($1 + 2 * $2 + 1073741824))
+          for path in /tmp "$DOCKER_ROOT"; do
+            FREE=$(df -PB1 "$path" | awk 'NR == 2 {print $4}')
+            test "$FREE" -ge "$REQUIRED" || { echo "Espaço insuficiente em $path"; exit 1; }
+          done
+          PREFLIGHT
+          rm -rf "$STAGE/source"
+          scp -r -i ~/.ssh/id_deploy -P "$VPS_PORT" \
+            -o BatchMode=yes -o StrictHostKeyChecking=yes \
+            "$STAGE" "$VPS_USER@$VPS_HOST:/tmp/"
 
       - name: Backup, release e healthcheck na VPS
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
           VPS_PORT: ${{ secrets.VPS_SSH_PORT }}
@@ -93,7 +130,7 @@ jobs:
           set -euo pipefail
           ssh -i ~/.ssh/id_deploy -p "$VPS_PORT" \
             -o BatchMode=yes -o StrictHostKeyChecking=yes \
-            "$VPS_USER@$VPS_HOST" bash -s -- "$GITHUB_SHA" <<'REMOTE'
+            "$VPS_USER@$VPS_HOST" bash -s -- "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" <<'REMOTE'
           set -euo pipefail
           umask 077
           RELEASE_ID="$1"
@@ -105,13 +142,19 @@ jobs:
           CMS="$BASE/cms"
           RELEASES="$BASE/releases"
           SRC="$RELEASES/$RELEASE_ID"
-          ARCHIVE="/tmp/endcontrol-$RELEASE_ID.tar.gz"
+          [[ "$2" =~ ^[0-9]+$ && "$3" =~ ^[0-9]+$ ]]
+          STAGE="/tmp/endcontrol-$RELEASE_ID-$2-$3"
+          ARCHIVE="$STAGE/source.tar.gz"
+          IMAGE_ARCHIVE="$STAGE/image.tar.gz"
 
           # Falha fechado se este host não for o da stack endcontrol:
           # nada é alterado antes destas conferências.
           test -d "$CMS"
           test -f "$CMS/compose.yml"
           test -f "$ARCHIVE"
+          (cd "$STAGE" && sha256sum -c SHA256SUMS)
+          EXPECTED_IMAGE_ID=$(cat "$STAGE/image-id")
+          [[ "$EXPECTED_IMAGE_ID" =~ ^sha256:[0-9a-f]{64}$ ]]
           docker inspect endcontrol-cms-db >/dev/null
           docker inspect endcontrol-web >/dev/null
 
@@ -151,12 +194,15 @@ jobs:
           echo "BACKUP_DIR=$BACKUP_DIR"
 
           RELEASE_ID="$RELEASE_ID" BACKUP_DIR="$BACKUP_DIR" \
+            IMAGE_ARCHIVE="$IMAGE_ARCHIVE" EXPECTED_IMAGE_ID="$EXPECTED_IMAGE_ID" \
             bash "$SRC/deploy/release.sh"
-          rm -f "$ARCHIVE"
+          rm -f "$ARCHIVE" "$IMAGE_ARCHIVE" "$STAGE/image-id" "$STAGE/image-size" "$STAGE/SHA256SUMS"
+          rmdir "$STAGE"
           echo "DEPLOY_OK $RELEASE_ID"
           REMOTE
 
       - name: Verificar o site público
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         run: |
           set -euo pipefail
           for url in \

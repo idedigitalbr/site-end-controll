@@ -19,8 +19,9 @@ project were backed up at `/var/backups/endcontrol/pre-next-20261125T163312Z`.
 Both compressed archives passed integrity checks and SHA-256 verification.
 The original static container had no mounted volumes and no database.
 
-Run `release.sh` on the host with `RELEASE_ID` and `BACKUP_DIR` provided in the
-environment. It serializes deploys, builds using a dedicated bounded builder,
+GitHub Actions runs CMS tests and builds the exact Git SHA on its hosted Linux amd64 runner. For production, it transfers the compressed image and source archives via verified SSH, checking disk capacity and SHA-256 manifests. PRs build only; no SSH is used.
+
+Run `release.sh` on the host with `RELEASE_ID`, `BACKUP_DIR`, `IMAGE_ARCHIVE` and `EXPECTED_IMAGE_ID` provided in the environment. It serializes deploys, loads and verifies the prebuilt image (ID, labels and architecture; **never builds on the VPS**),
 migrates/seeds/imports original media, runs an isolated smoke container, switches
 the existing service, and checks HTTPS health. The first admin bootstrap requires
 an empty user table and a private temporary `.env.bootstrap`; it is removed after

@@ -10,10 +10,16 @@ sha256sum -c "$BACKUP_DIR/SHA256SUMS"
 source_dir="/opt/endcontrol-site/releases/$RELEASE_ID"
 test -f "$source_dir/package-lock.json"
 compose=(docker compose --env-file .env -f compose.yml)
-if ! docker buildx inspect endcontrol-builder >/dev/null 2>&1; then
-  docker buildx create --name endcontrol-builder --driver docker-container --driver-opt memory=2g --driver-opt cpu-quota=100000 --buildkitd-config "$source_dir/deploy/buildkitd.toml"
-fi
-docker buildx build --builder endcontrol-builder --load --tag "endcontrol-next:$RELEASE_ID" --label io.idedigital.deploy.project=endcontrol --label "io.idedigital.deploy.release=$RELEASE_ID" -f "$source_dir/deploy/Dockerfile" "$source_dir"
+: "${IMAGE_ARCHIVE:?prebuilt image archive required}"
+: "${EXPECTED_IMAGE_ID:?expected image ID required}"
+[[ "$EXPECTED_IMAGE_ID" =~ ^sha256:[0-9a-f]{64}$ ]]
+test -f "$IMAGE_ARCHIVE"
+docker load --input "$IMAGE_ARCHIVE"
+image="endcontrol-next:$RELEASE_ID"
+test "$(docker image inspect -f '{{.Id}}' "$image")" = "$EXPECTED_IMAGE_ID"
+test "$(docker image inspect -f '{{index .Config.Labels "io.idedigital.deploy.project"}}' "$image")" = endcontrol
+test "$(docker image inspect -f '{{index .Config.Labels "io.idedigital.deploy.release"}}' "$image")" = "$RELEASE_ID"
+test "$(docker image inspect -f '{{.Os}}/{{.Architecture}}' "$image")" = linux/amd64
 "${compose[@]}" up -d db
 for i in $(seq 1 90); do
   state=$(docker inspect -f '{{.State.Health.Status}}' endcontrol-cms-db)
@@ -56,5 +62,6 @@ for i in $(seq 1 30); do
   sleep 5
 done
 test "$health_ok" = 1
+test "$(docker inspect -f '{{.Image}}' endcontrol-web)" = "$EXPECTED_IMAGE_ID"
 python3 "$source_dir/deploy/docker_retention.py" --project endcontrol --repository endcontrol-next --active-tag "$RELEASE_ID" --keep-releases 3 --health-container endcontrol-web || echo 'Retention plan unavailable; images preserved'
 echo 'RELEASE_HEALTHY'
