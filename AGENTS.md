@@ -37,3 +37,6 @@ This version has breaking changes — APIs, conventions, and file structure may 
 This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
 
 <!-- END:nextjs-agent-rules -->
+
+## CMS content persistence — mandatory
+Client-managed media, texts, links, removals, drafts and published versions belong to persistent MySQL and media volumes, not source code. Never seed, reimport, reset or overwrite existing client content during routine deployments. Preserve stable field/route identities or provide compatibility aliases, validate every published version and media reference before switching releases, and back up before any schema change. A code rollback must not roll back customer content. If rendering or hydration is incompatible, block editing/publication rather than silently loading defaults. Any recovery must use version/audit history and selective reconciliation without modifying historical rows.

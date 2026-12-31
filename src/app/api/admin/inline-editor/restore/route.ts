@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 
-import { desc, eq, sql } from "drizzle-orm";
+import { desc, eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 
 import { db } from "@/db";
@@ -20,6 +20,7 @@ import {
   revalidateInlinePagePaths,
 } from "@/lib/cms/inline-editor-server";
 import { assertKnownMediaUrls } from "@/lib/cms/media-references";
+import { assertPublishedVersionMatches, PublishedVersionConflict } from "@/lib/cms/published-version";
 import {
   editableFieldsForRoute,
   hydrateEditableFields,
@@ -60,9 +61,9 @@ export async function POST(request: Request) {
     );
   }
 
-  let body: { pageId?: unknown; versionId?: unknown };
+  let body: { pageId?: unknown; versionId?: unknown; expectedPublishedVersionId?: unknown };
   try {
-    body = await readBoundedJsonBody<{ pageId?: unknown; versionId?: unknown }>(request, 16_384);
+    body = await readBoundedJsonBody<{ pageId?: unknown; versionId?: unknown; expectedPublishedVersionId?: unknown }>(request, 16_384);
   } catch (error) {
     if (error instanceof JsonBodyLimitError) {
       return jsonNoStore({ ok: false, error: "Payload excede o limite permitido." }, { status: 413 });
@@ -80,6 +81,12 @@ export async function POST(request: Request) {
   }
 
   const { page, source } = loaded;
+  try {
+    assertPublishedVersionMatches(body.expectedPublishedVersionId, page.publishedVersionId);
+  } catch (error) {
+    if (error instanceof PublishedVersionConflict) return jsonNoStore({ ok: false, error: error.message }, { status: 409 });
+    throw error;
+  }
   const [originalVersion] = await db
     .select()
     .from(pageVersions)
@@ -102,6 +109,7 @@ export async function POST(request: Request) {
       content.flatMap((patch) => {
         if (patch.kind === "image" || patch.kind === "backgroundImage") return [patch.value];
         if (patch.kind === "clientLogos") return patch.value.map((item) => item.src);
+        if (patch.kind === "homeSolutions") return patch.value.map((item) => item.image);
         if (patch.kind === "directorCards") {
           return patch.value.flatMap((item) => (item.poster ? [item.src, item.poster] : [item.src]));
         }
@@ -123,7 +131,9 @@ export async function POST(request: Request) {
 
   try {
     await db.transaction(async (transaction) => {
-      await transaction.execute(sql`SELECT id FROM pages WHERE id = ${page.id} FOR UPDATE`);
+      const [lockedPage] = await transaction.select({ publishedVersionId: pages.publishedVersionId })
+        .from(pages).where(eq(pages.id, page.id)).limit(1).for("update");
+      assertPublishedVersionMatches(body.expectedPublishedVersionId, lockedPage?.publishedVersionId ?? null);
       const [latestVersion] = await transaction
         .select({ version: pageVersions.version })
         .from(pageVersions)
@@ -166,7 +176,8 @@ export async function POST(request: Request) {
         })
         .where(eq(pages.id, page.id));
     });
-  } catch {
+  } catch (error) {
+    if (error instanceof PublishedVersionConflict) return jsonNoStore({ ok: false, error: error.message }, { status: 409 });
     return jsonNoStore(
       { ok: false, error: "Não foi possível restaurar esta versão." },
       { status: 500 },

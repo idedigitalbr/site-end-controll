@@ -770,7 +770,7 @@ export function InlineEditorProvider({
       const json = await response.json();
       if (response.ok && json?.ok && Array.isArray(json.revisions)) {
         setRevisions(json.revisions);
-        if (json.publishedVersionId) setPublishedVersionId(json.publishedVersionId);
+        // Revision listing must not advance the editor's loaded publication version.
       }
     } catch {
       showToast("Não foi possível carregar o histórico de versões.", true);
@@ -831,6 +831,7 @@ export function InlineEditorProvider({
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             pageId: bootstrap.pageId,
+            expectedPublishedVersionId: publishedVersionId,
             patches: serializeEditableFields(fields),
           }),
         });
@@ -873,6 +874,7 @@ export function InlineEditorProvider({
     isSaving,
     loadRevisions,
     navigationContent,
+    publishedVersionId,
     publishedGlobalValues,
     showToast,
   ]);
@@ -885,7 +887,7 @@ export function InlineEditorProvider({
         const response = await fetch("/api/admin/inline-editor/restore", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ pageId: bootstrap.pageId, versionId }),
+          body: JSON.stringify({ pageId: bootstrap.pageId, versionId, expectedPublishedVersionId: publishedVersionId }),
         });
         const json = await response.json().catch(() => null);
         if (!response.ok || !json?.ok || !Array.isArray(json.fields)) {
@@ -916,7 +918,7 @@ export function InlineEditorProvider({
         setIsSaving(false);
       }
     },
-    [bootstrap.cardPrototypes, bootstrap.pageId, loadRevisions, showToast],
+    [bootstrap.cardPrototypes, bootstrap.pageId, loadRevisions, publishedVersionId, showToast],
   );
 
   const openMediaModal = useCallback(

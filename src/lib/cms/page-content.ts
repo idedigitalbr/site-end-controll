@@ -962,7 +962,12 @@ export function normalizePageContentPatches(raw: unknown, fields: EditablePageFi
           throw new Error(`A solução ${idx + 1} é inválida.`);
         }
         const rawCard = entry as Record<string, unknown>;
-        const routePath = typeof rawCard.routePath === "string" ? rawCard.routePath.trim() : "";
+        const storedRoutePath = typeof rawCard.routePath === "string" ? rawCard.routePath.trim() : "";
+        // Historical Home cards used this URL before route #11 was renamed.
+        // Canonicalize before lookup and duplicate detection, without rewriting stored versions.
+        const routePath = storedRoutePath === "/11-solucao-certificacao-materia-prima.html"
+          ? "/11-solucao-certificacao-de-materia-prima.html"
+          : storedRoutePath;
         const orig = originalByRoute.get(routePath);
         if (!orig || seenRoutes.has(routePath)) {
           throw new Error(`A solução ${idx + 1} possui rota inválida ou duplicada.`);
@@ -1523,6 +1528,34 @@ export function applyContentPatches(markup: string, rawPatches: unknown, routePa
   applySectionOrderPatchesToCheerio($, fieldsByKey, htmlPatches);
 
   return $.html();
+}
+
+/** Read-only emergency presentation: never discard a valid unrelated field
+ * because an old field no longer maps. Do not use this for editor saves. */
+export function applyCompatiblePublishedPatches(markup: string, rawPatches: unknown, routePath: string) {
+  if (!Array.isArray(rawPatches) || rawPatches.length > 1_200) {
+    return { markup, rejectedCount: 1 };
+  }
+  const fields = editableFieldsForRoute(markup, routePath);
+  const counts = new Map<string, number>();
+  for (const item of rawPatches) {
+    if (item && typeof item === "object" && typeof item.key === "string") {
+      counts.set(item.key, (counts.get(item.key) ?? 0) + 1);
+    }
+  }
+  const compatible: PageContentPatch[] = [];
+  let rejectedCount = 0;
+  for (const item of rawPatches) {
+    try {
+      if (!item || typeof item !== "object" || counts.get(item.key) !== 1) {
+        throw new Error("Campo duplicado ou inválido.");
+      }
+      compatible.push(...normalizePageContentPatches([item], fields));
+    } catch {
+      rejectedCount += 1;
+    }
+  }
+  return { markup: applyContentPatches(markup, compatible, routePath), rejectedCount };
 }
 
 export function applyContentPatchesWithInlineAnnotations(
