@@ -1,0 +1,137 @@
+name: Backup periódico EndControl
+
+# Enabled on main by default; set ENDCONTROL_BACKUP_ENABLED=false to suspend.
+# The schedule is 03:30 in Belém (UTC-3). Nothing is uploaded outside this VPS.
+on:
+  schedule:
+    - cron: '30 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  backup:
+    if: github.ref == 'refs/heads/main' && vars.ENDCONTROL_BACKUP_ENABLED != 'false'
+    # Separate queue so a pending backup cannot replace a pending production deploy.
+    concurrency:
+      group: backup-endcontrol-vps
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Configurar SSH com verificação de host
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_PORT: ${{ secrets.VPS_SSH_PORT }}
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_HOST_FINGERPRINT: SHA256:8t59KrIspxmOiPKsLydWUMDMVnrJ/NKRSio5dpEDovE
+        run: |
+          set -euo pipefail
+          : "${VPS_HOST:?secret VPS_HOST ausente}"
+          : "${VPS_PORT:?secret VPS_SSH_PORT ausente}"
+          : "${VPS_SSH_KEY:?secret VPS_SSH_KEY ausente}"
+          install -d -m 700 ~/.ssh
+          umask 077
+          printf '%s\n' "$VPS_SSH_KEY" > ~/.ssh/id_deploy
+          ssh-keyscan -T 10 -p "$VPS_PORT" -t ed25519 "$VPS_HOST" > ~/.ssh/known_hosts.tmp 2>/dev/null
+          test -s ~/.ssh/known_hosts.tmp
+          ACTUAL=$(ssh-keygen -lf ~/.ssh/known_hosts.tmp | awk '{print $2}')
+          test "$ACTUAL" = "$VPS_HOST_FINGERPRINT" || { echo 'Fingerprint da VPS não confere'; exit 1; }
+          mv ~/.ssh/known_hosts.tmp ~/.ssh/known_hosts
+
+      - name: Preservar banco, mídia e configuração da stack EndControl
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_PORT: ${{ secrets.VPS_SSH_PORT }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+        run: |
+          set -euo pipefail
+          ssh -i ~/.ssh/id_deploy -p "$VPS_PORT" \
+            -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15 \
+            "$VPS_USER@$VPS_HOST" bash -s -- "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" <<'REMOTE'
+          set -euo pipefail
+          umask 077
+          [[ "$1" =~ ^[0-9]+$ && "$2" =~ ^[0-9]+$ ]]
+          CMS=/opt/endcontrol-site/cms
+          BACKUPS=/var/backups/endcontrol
+          test -d "$CMS"
+          test -f "$CMS/compose.yml"
+          test -d "$BACKUPS"
+          test "$(realpath "$BACKUPS")" = "$BACKUPS"
+          test "$(stat -c %a "$BACKUPS")" = 700
+          docker inspect endcontrol-cms-db endcontrol-web >/dev/null
+          test "$(docker inspect -f '{{.State.Running}}' endcontrol-cms-db)" = true
+          test "$(docker inspect -f '{{.State.Running}}' endcontrol-web)" = true
+          test "$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/app/storage/media"}}{{.Name}}{{end}}{{end}}' endcontrol-web)" = endcontrol_cms_media
+          test "$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/var/lib/mysql"}}{{.Name}}{{end}}{{end}}' endcontrol-cms-db)" = endcontrol_cms_db
+
+          # Host lock also protects against deploys outside GitHub Actions.
+          exec 9>"$CMS/deploy.lock"
+          flock -n 9 || { echo 'Deploy ou backup EndControl em andamento; não iniciar nova cópia'; exit 1; }
+
+          DB_BYTES=$(docker exec endcontrol-cms-db sh -c \
+            'exec mysql -uroot -p"$MYSQL_ROOT_PASSWORD" --batch --skip-column-names "${MYSQL_DATABASE:-endcontrol_cms}" -e "SELECT COALESCE(SUM(DATA_LENGTH+INDEX_LENGTH),0) FROM information_schema.tables WHERE TABLE_SCHEMA=DATABASE()"' 2>/dev/null)
+          MEDIA_BYTES=$(docker exec endcontrol-web du -sb /app/storage/media | awk '{print $1}')
+          CONFIG_BYTES=$(du -cb "$CMS/compose.yml" "$CMS/.env" "$CMS/.env.app" "$CMS/.env.db" | tail -1 | awk '{print $1}')
+          [[ "$DB_BYTES" =~ ^[0-9]+$ && "$MEDIA_BYTES" =~ ^[0-9]+$ && "$CONFIG_BYTES" =~ ^[0-9]+$ ]]
+          FREE=$(df -PB1 "$BACKUPS" | awk 'NR==2{print $4}')
+          # Allow expansion of SQL text and leave at least 1 GiB free.
+          REQUIRED=$((4 * DB_BYTES + 2 * MEDIA_BYTES + 2 * CONFIG_BYTES + 1073741824))
+          test "$FREE" -ge "$REQUIRED" || { echo 'Espaço insuficiente; backup não iniciado. Revisar capacidade/retenção.'; exit 1; }
+
+          # Check for changes to CMS content during backup, without printing client data.
+          fingerprint_content() {
+            docker exec -i endcontrol-cms-db sh -c \
+              'exec mysql -uroot -p"$MYSQL_ROOT_PASSWORD" --quick --batch --skip-column-names "${MYSQL_DATABASE:-endcontrol_cms}"' 2>/dev/null <<'SQL' | sha256sum | awk '{print $1}'
+          START TRANSACTION READ ONLY;
+          SELECT * FROM pages ORDER BY id;
+          SELECT * FROM page_versions ORDER BY page_id,version,id;
+          SELECT * FROM cms_media_assets ORDER BY id;
+          SELECT * FROM cms_global_content ORDER BY id;
+          SELECT * FROM cms_site_settings ORDER BY id;
+          SELECT * FROM cms_page_audit_events ORDER BY id;
+          ROLLBACK;
+          SQL
+          }
+          fingerprint_media() {
+            docker exec endcontrol-web find /app/storage/media -type f -printf "%P\t%s\t%T@\n" | LC_ALL=C sort | sha256sum | awk '{print $1}'
+          }
+          BEFORE_DB=$(fingerprint_content)
+          BEFORE_MEDIA=$(fingerprint_media)
+
+          STAMP=$(date -u +%Y%m%dT%H%M%SZ)
+          SNAP=$(mktemp -d "$BACKUPS/.partial-periodic-$STAMP-$1-$2-XXXXXX")
+          FINAL="$BACKUPS/periodic-$STAMP-$1-$2"
+          test ! -e "$FINAL"
+          chmod 700 "$SNAP"
+
+          docker exec endcontrol-cms-db sh -c \
+            'exec mysqldump -uroot -p"$MYSQL_ROOT_PASSWORD" --single-transaction --quick --hex-blob --routines --triggers --events "${MYSQL_DATABASE:-endcontrol_cms}"' 2>/dev/null \
+            | gzip > "$SNAP/db.sql.gz"
+          docker cp endcontrol-web:/app/storage/media/. - | gzip > "$SNAP/media.tar.gz"
+          tar -czf "$SNAP/config.tar.gz" -C "$CMS" compose.yml .env .env.app .env.db
+          chmod 600 "$SNAP/db.sql.gz" "$SNAP/media.tar.gz" "$SNAP/config.tar.gz"
+          gzip -t "$SNAP/db.sql.gz"
+          tar -tzf "$SNAP/media.tar.gz" >/dev/null
+          tar -tzf "$SNAP/config.tar.gz" >/dev/null
+          (
+            cd "$SNAP"
+            sha256sum db.sql.gz media.tar.gz config.tar.gz > SHA256SUMS
+            chmod 600 SHA256SUMS
+            sha256sum -c SHA256SUMS
+          )
+
+          AFTER_DB=$(fingerprint_content)
+          AFTER_MEDIA=$(fingerprint_media)
+          test "$BEFORE_DB" = "$AFTER_DB" && test "$BEFORE_MEDIA" = "$AFTER_MEDIA" || {
+            echo 'Mudança de conteúdo durante a cópia; backup parcial preservado, sem marcar como restaurável.'
+            exit 1
+          }
+          printf 'archive_integrity=verified\ncontent_fingerprint=%s\nmedia_inventory_fingerprint=%s\ncreated_utc=%s\nrestore_test=not_run\n' \
+            "$AFTER_DB" "$AFTER_MEDIA" "$STAMP" > "$SNAP/BACKUP_STATUS"
+          chmod 600 "$SNAP/BACKUP_STATUS"
+          sync -f "$SNAP"
+          mv -T "$SNAP" "$FINAL"
+          echo "CMS_BACKUP_VERIFIED=$FINAL"
+          REMOTE

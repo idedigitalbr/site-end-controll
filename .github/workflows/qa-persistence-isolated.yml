@@ -1,0 +1,102 @@
+name: Isolated CMS persistence QA
+on:
+  workflow_call:
+permissions:
+  contents: read
+jobs:
+  persistence:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      ENDCONTROL_ISOLATED_QA: '1'
+      CMS_QA_URL: http://127.0.0.1:3030
+      DATABASE_URL: mysql://qa:fixture-only@127.0.0.1:33306/endcontrol_persistence_qa
+      BETTER_AUTH_URL: http://127.0.0.1:3030
+      NEXT_PUBLIC_SITE_URL: http://127.0.0.1:3030
+      CMS_QA_EMAIL: admin@example.invalid
+      CMS_QA_PASSWORD: isolated-fixture-password-2026
+      CMS_ADMIN_EMAIL: admin@example.invalid
+      CMS_ADMIN_PASSWORD: isolated-fixture-password-2026
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Validate backup shell syntax without execution
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import pathlib, re, subprocess, textwrap
+          source = pathlib.Path(".github/workflows/backup-endcontrol.yml").read_text()
+          runs = re.findall(r"^        run: \|\n((?:^ {10}.*\n|^\n)+)", source, re.MULTILINE)
+          assert len(runs) == 2, "expected SSH and backup run blocks"
+          for block in runs:
+              script = textwrap.dedent(block)
+              subprocess.run(["bash", "-n"], input=script, text=True, check=True)
+          remote = re.search(r"<<'REMOTE'\n(.*?)^REMOTE$", textwrap.dedent(runs[1]), re.DOTALL | re.MULTILINE)
+          assert remote, "missing backup remote script"
+          subprocess.run(["bash", "-n"], input=remote.group(1), text=True, check=True)
+          print("PASS backup local and remote shell syntax (not executed)")
+          PY
+      - name: Install locked dependencies and browser
+        run: |
+          npm ci --no-audit --no-fund
+          npx playwright install --with-deps chromium
+      - name: Build and exercise isolated releases
+        shell: bash
+        run: |
+          set -euo pipefail
+          # No production credentials/network/volumes. All names and data are disposable.
+          secret=$(openssl rand -hex 32)
+          export BETTER_AUTH_SECRET="$secret"
+          export QA_STATE="$RUNNER_TEMP/endcontrol-persistence-state.json"
+          cleanup() {
+            docker logs endcontrol-qa-web 2>/dev/null | tail -n 20 || true
+            docker rm -f endcontrol-qa-web endcontrol-qa-db >/dev/null 2>&1 || true
+            docker volume rm endcontrol-qa-media >/dev/null 2>&1 || true
+            rm -f "$QA_STATE"
+          }
+          trap cleanup EXIT
+          docker run -d --name endcontrol-qa-db             -p 127.0.0.1:33306:3306             -e MYSQL_ROOT_PASSWORD=fixture-root             -e MYSQL_DATABASE=endcontrol_persistence_qa             -e MYSQL_USER=qa -e MYSQL_PASSWORD=fixture-only mysql:8.4
+          for i in $(seq 1 100); do
+            if docker exec endcontrol-qa-db mysqladmin ping -h 127.0.0.1 --silent >/dev/null 2>&1; then
+              sleep 3
+              if docker exec endcontrol-qa-db mysql -uqa -pfixture-only endcontrol_persistence_qa -e 'SELECT 1' >/dev/null 2>&1; then break; fi
+            fi
+            sleep 2
+          done
+          docker exec endcontrol-qa-db mysql -uqa -pfixture-only endcontrol_persistence_qa -e 'SELECT 1'
+          npm run db:migrate
+          npm run db:seed
+          npm run db:import-media
+          node deploy/bootstrap-admin.mjs
+          docker buildx build --load --tag endcontrol-qa:base             --build-arg NEXT_PUBLIC_SITE_URL=http://127.0.0.1:3030             -f deploy/Dockerfile .
+          docker volume create endcontrol-qa-media
+          docker run --rm --user 0 -v endcontrol-qa-media:/app/storage/media             --entrypoint sh endcontrol-qa:base -c 'chown 1000:1000 /app/storage/media'
+          start() {
+            docker rm -f endcontrol-qa-web >/dev/null 2>&1 || true
+            docker run --network host -d --name endcontrol-qa-web               -e PORT=3030 -e DATABASE_URL -e BETTER_AUTH_URL -e BETTER_AUTH_SECRET               -e NEXT_PUBLIC_SITE_URL -e CMS_MEDIA_DIR=/app/storage/media               -v endcontrol-qa-media:/app/storage/media "endcontrol-qa:$1"
+            for i in $(seq 1 60); do
+              if curl -fsS http://127.0.0.1:3030/api/health >/dev/null; then return; fi
+              sleep 2
+            done
+            return 1
+          }
+          start base
+          node --import tsx scripts/qa/persistence-releases.mjs prepare
+          # Two separate code-only Docker image builds, retaining the exact same DB/media.
+          # The app's legacy JS asset is served from the release image; marker proves replacement.
+          mkdir -p "$RUNNER_TEMP/qa-release-context"
+          for marker in R1 R2; do
+            printf 'FROM endcontrol-qa:base\nRUN printf "\\n// QA_RELEASE_MARKER_%s\\n" >> /app/src/js/main.js\n' "$marker" > "$RUNNER_TEMP/qa-release.Dockerfile"
+            docker build --tag "endcontrol-qa:$marker" -f "$RUNNER_TEMP/qa-release.Dockerfile" "$RUNNER_TEMP/qa-release-context"
+            start "$marker"
+            node --import tsx scripts/qa/persistence-releases.mjs verify "$marker"
+          done
+          # Code-only rollback: no reseed, database restore, or media copy.
+          start base
+          node --import tsx scripts/qa/persistence-releases.mjs verify BASE
+          echo 'PASS two code-only container releases and rollback preserve fixture data'
