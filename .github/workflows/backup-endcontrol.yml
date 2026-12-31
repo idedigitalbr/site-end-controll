@@ -95,7 +95,7 @@ jobs:
           SQL
           }
           fingerprint_media() {
-            docker exec endcontrol-web sh -c 'find /app/storage/media -type f -printf "%P\t%s\t%T@\n" | LC_ALL=C sort' | sha256sum | awk '{print $1}'
+            docker exec endcontrol-web find /app/storage/media -type f -printf "%P\t%s\t%T@\n" | LC_ALL=C sort | sha256sum | awk '{print $1}'
           }
           BEFORE_DB=$(fingerprint_content)
           BEFORE_MEDIA=$(fingerprint_media)
