@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 
-import { desc, eq, sql } from "drizzle-orm";
+import { desc, eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 
 import { db } from "@/db";
@@ -20,6 +20,7 @@ import {
   revalidateInlinePagePaths,
 } from "@/lib/cms/inline-editor-server";
 import { assertKnownMediaUrls } from "@/lib/cms/media-references";
+import { assertPublishedVersionMatches, PublishedVersionConflict } from "@/lib/cms/published-version";
 import {
   editableFieldsForRoute,
   hydrateEditableFields,
@@ -60,9 +61,9 @@ export async function POST(request: Request) {
     );
   }
 
-  let body: { pageId?: unknown; patches?: unknown };
+  let body: { pageId?: unknown; patches?: unknown; expectedPublishedVersionId?: unknown };
   try {
-    body = await readBoundedJsonBody<{ pageId?: unknown; patches?: unknown }>(request, 900_000);
+    body = await readBoundedJsonBody<{ pageId?: unknown; patches?: unknown; expectedPublishedVersionId?: unknown }>(request, 900_000);
   } catch (error) {
     if (error instanceof JsonBodyLimitError) {
       return jsonNoStore({ ok: false, error: "Payload excede o limite permitido." }, { status: 413 });
@@ -80,6 +81,12 @@ export async function POST(request: Request) {
   }
 
   const { page, source } = loaded;
+  try {
+    assertPublishedVersionMatches(body.expectedPublishedVersionId, page.publishedVersionId);
+  } catch (error) {
+    if (error instanceof PublishedVersionConflict) return jsonNoStore({ ok: false, error: error.message }, { status: 409 });
+    throw error;
+  }
   let content;
   try {
     const allowedFields = editableFieldsForRoute(source, page.routePath);
@@ -141,7 +148,9 @@ export async function POST(request: Request) {
 
   try {
     await db.transaction(async (transaction) => {
-      await transaction.execute(sql`SELECT id FROM pages WHERE id = ${page.id} FOR UPDATE`);
+      const [lockedPage] = await transaction.select({ publishedVersionId: pages.publishedVersionId })
+        .from(pages).where(eq(pages.id, page.id)).limit(1).for("update");
+      assertPublishedVersionMatches(body.expectedPublishedVersionId, lockedPage?.publishedVersionId ?? null);
       const [latestVersion] = await transaction
         .select({
           version: pageVersions.version,
@@ -191,7 +200,8 @@ export async function POST(request: Request) {
         })
         .where(eq(pages.id, page.id));
     });
-  } catch {
+  } catch (error) {
+    if (error instanceof PublishedVersionConflict) return jsonNoStore({ ok: false, error: error.message }, { status: 409 });
     return jsonNoStore(
       { ok: false, error: "Não foi possível publicar as alterações no banco de dados." },
       { status: 500 },

@@ -298,16 +298,18 @@ async function buildPublicPageDocument(
       let globalContent: Record<string, string> = Object.fromEntries(
         globalContentFields.map((field) => [field.key, field.value]),
       );
+      let globalContentLoaded = true;
       try {
         const storedGlobal = await getGlobalContent();
         if (storedGlobal) {
           globalContent = { ...globalContent, ...storedGlobal };
         }
       } catch {
-        // Fallback to defaults if DB lookup fails
+        globalContentLoaded = false;
       }
 
       try {
+        if (!globalContentLoaded) throw new Error("Conteúdo global indisponível.");
         if (!Array.isArray(version.content)) throw new Error("Conteúdo publicado inválido.");
         const annotated = applyContentPatchesWithInlineAnnotations(source, version.content, routePath);
         markup = annotated.markup;

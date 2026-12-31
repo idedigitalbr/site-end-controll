@@ -31,6 +31,7 @@ test "$state" = healthy
 # Validate candidate templates and real uploaded assets in a read-only transaction.
 check_published_content() {
   docker run --rm --network endcontrol_default --env-file .env.app --memory 768m \
+    -e CMS_VERIFY_PUBLIC="${CMS_VERIFY_PUBLIC:-0}" \
     --mount type=volume,source=endcontrol_cms_media,target=/app/storage/media,readonly \
     "endcontrol-next:$RELEASE_ID" node --import tsx scripts/check-published-content.ts
 }
@@ -71,7 +72,7 @@ for i in $(seq 1 30); do
 done
 test "$health_ok" = 1
 test "$(docker inspect -f '{{.Image}}' endcontrol-web)" = "$EXPECTED_IMAGE_ID"
-CMS_LIVE=$(check_published_content)
+CMS_LIVE=$(CMS_VERIFY_PUBLIC=1 check_published_content)
 echo "$CMS_LIVE"
 python3 "$source_dir/deploy/docker_retention.py" --project endcontrol --repository endcontrol-next --active-tag "$RELEASE_ID" --keep-releases 3 --health-container endcontrol-web || echo 'Retention plan unavailable; images preserved'
 echo 'RELEASE_HEALTHY'

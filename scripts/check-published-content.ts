@@ -45,7 +45,14 @@ async function main() {
     const [assets] = await connection.query<Media[]>("SELECT file_name,source_path FROM cms_media_assets");
     const assetsByName = new Map(assets.map(a => [a.file_name, a]));
     const referenced = new Set<string>();
+    const expectedHome = new Set<string>();
     const fingerprint = createHash("sha256");
+    // Include historical/draft versions and metadata; never log customer data.
+    const [versions] = await connection.query<RowDataPacket[]>("SELECT id,page_id,version,status,SHA2(CAST(content AS CHAR),256) AS content_hash FROM page_versions ORDER BY page_id,version,id");
+    const [globalRows] = await connection.query<RowDataPacket[]>("SELECT id,SHA2(CAST(`values` AS CHAR),256) AS content_hash FROM cms_global_content ORDER BY id");
+    const [settings] = await connection.query<RowDataPacket[]>("SELECT * FROM cms_site_settings ORDER BY id");
+    fingerprint.update(JSON.stringify([versions,globalRows,settings,assets.map(a => [a.file_name,a.source_path]).sort()]));
+
     const allowed = sitePages.map(p => p.routePath);
     let rejected = 0;
     for (const row of rows) {
@@ -53,12 +60,16 @@ async function main() {
         if (row.version_id !== row.published_version_id || row.version_status !== "published") throw new Error("Ponteiro publicado inválido.");
         const content = typeof row.content === "string" ? JSON.parse(row.content) : row.content;
         if (!Array.isArray(content)) throw new Error("Conteúdo inválido.");
+        if (!allowed.includes(row.route_path)) throw new Error("Rota não cadastrada no inventário.");
         const template = resolveCmsTemplatePath(row.template_path, allowed, row.route_path);
         if (!template) throw new Error("Template indisponível.");
         const raw = (await readFile(path.resolve(process.cwd(), template === "/" ? "index.html" : template.slice(1)), "utf8")).replace(/^\uFEFF/, "");
         const fields = editableFieldsForRoute(raw, row.route_path);
         const patches = normalizePageContentPatches(content, fields);
-        applyContentPatches(raw, patches, row.route_path);
+        const rendered = applyContentPatches(raw, patches, row.route_path);
+        if (row.route_path === "/") {
+          for (const name of rendered.matchAll(/\/media\/([0-9a-f-]{36}\.(?:jpg|png|webp|gif|avif|mp4|webm|mov))/gi)) expectedHome.add(name[1]);
+        }
         applyContentPatchesWithInlineAnnotations(raw, patches, row.route_path);
         mediaNames(patches, referenced);
         fingerprint.update(JSON.stringify([row.route_path, row.published_version_id, content]));
@@ -89,7 +100,36 @@ async function main() {
       process.exitCode = 1;
       return;
     }
-    console.log(`CMS_PRESERVATION_OK pages=${rows.length} referenced_media=${referenced.size} fingerprint=${fingerprint.digest("hex")}`);
+    console.log(`CMS_PRESERVATION_OK pages=${rows.length} versions=${versions.length} uploads=${assets.filter(a => !a.source_path).length} referenced_media=${referenced.size} fingerprint=${fingerprint.digest("hex")}`);
+    if (process.env.CMS_VERIFY_PUBLIC === "1") {
+      const origin = "https://endcontrol.suporteide.digital";
+      let pagesOk = 0, missingHome = 0, badMedia = 0;
+      for (let i=0;i<rows.length;i+=5) {
+        await Promise.all(rows.slice(i,i+5).map(async row => {
+          try {
+            const response = await fetch(new URL(row.route_path, origin), { cache: "no-store", signal: AbortSignal.timeout(20000) });
+            if (!response.ok) return;
+            const html = await response.text();
+            if (row.route_path === "/") {
+              for (const name of expectedHome) if (!html.includes("/media/"+name)) missingHome++;
+            }
+            pagesOk++;
+          } catch { /* counted as non-OK */ }
+        }));
+      }
+      const names = [...referenced];
+      for (let i=0;i<names.length;i+=5) {
+        await Promise.all(names.slice(i,i+5).map(async name => {
+          try {
+            const response = await fetch(origin+"/media/"+name, { headers: { Range: "bytes=0-0" }, signal: AbortSignal.timeout(20000) });
+            if (!response.ok) badMedia++;
+            await response.body?.cancel();
+          } catch { badMedia++; }
+        }));
+      }
+      console.log(`CMS_PUBLIC_CHECK pages_ok=${pagesOk}/${rows.length} home_media_expected=${expectedHome.size} home_media_absent=${missingHome} media_http_failures=${badMedia}`);
+      if (pagesOk !== rows.length || missingHome || badMedia) process.exitCode = 1;
+    }
   } finally {
     await connection.end();
   }
