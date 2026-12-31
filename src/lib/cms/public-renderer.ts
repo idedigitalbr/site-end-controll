@@ -23,6 +23,7 @@ import {
   appendPublicSolutionOverrides,
   appendThemeOverrides,
   applyContentPatches,
+  applyCompatiblePublishedPatches,
   applyContentPatchesWithInlineAnnotations,
   applyPageMetadata,
   editableFieldsForRoute,
@@ -307,6 +308,7 @@ async function buildPublicPageDocument(
       }
 
       try {
+        if (!Array.isArray(version.content)) throw new Error("Conteúdo publicado inválido.");
         const annotated = applyContentPatchesWithInlineAnnotations(source, version.content, routePath);
         markup = annotated.markup;
         inlineEditorBootstrap = {
@@ -322,31 +324,26 @@ async function buildPublicPageDocument(
           cardPrototypes: annotated.cardPrototypes,
         };
       } catch (error) {
-        console.error(`[cms] Falha ao anotar campos inline de ${routePath}; tentando sem patches.`, error);
+        console.error(`[cms] Falha ao anotar campos inline de ${routePath}; editor bloqueado para proteger personalizações.`, error);
+        // Never create an editable bootstrap from original defaults after a hydration error.
+        inlineEditorBootstrap = null;
         try {
-          const fallbackAnnotated = applyContentPatchesWithInlineAnnotations(source, [], routePath);
-          markup = fallbackAnnotated.markup;
-          inlineEditorBootstrap = {
-            pageId: page.id,
-            routePath: page.routePath,
-            title: pageTitle ?? page.title,
-            versionNumber: version.version,
-            publishedVersionId: page.publishedVersionId,
-            userRole: editorRole,
-            canEditMedia: true,
-            globalContent,
-            fields: fallbackAnnotated.fields,
-            cardPrototypes: fallbackAnnotated.cardPrototypes,
-          };
+          markup = applyCompatiblePublishedPatches(source, version.content, routePath).markup;
         } catch {
           markup = source;
         }
       }
     } else {
       try {
+        if (!Array.isArray(version.content)) throw new Error("Conteúdo publicado inválido.");
         markup = applyContentPatches(source, version.content, routePath);
       } catch (error) {
-        console.error(`[cms] Os campos publicados de ${routePath} não correspondem ao template; mantendo o conteúdo original.`, error);
+        console.error(`[cms] Os campos publicados de ${routePath} não correspondem ao template; exibindo apenas alterações compatíveis.`, error);
+        try {
+          markup = applyCompatiblePublishedPatches(source, version.content, routePath).markup;
+        } catch {
+          markup = source;
+        }
       }
     }
   }

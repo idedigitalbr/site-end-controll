@@ -27,14 +27,20 @@ for i in $(seq 1 90); do
   sleep 2
 done
 test "$state" = healthy
+# Production already owns persisted data. Routine releases never initialize or reimport it.
+# Validate candidate templates and real uploaded assets in a read-only transaction.
+check_published_content() {
+  docker run --rm --network endcontrol_default --env-file .env.app --memory 768m \
+    --mount type=volume,source=endcontrol_cms_media,target=/app/storage/media,readonly \
+    "endcontrol-next:$RELEASE_ID" node --import tsx scripts/check-published-content.ts
+}
+CMS_BEFORE=$(check_published_content)
+echo "$CMS_BEFORE"
+# Schema migrations remain explicit/versioned. No seed, media import or bootstrap on routine deploys.
 "${compose[@]}" run --rm --no-deps web npm run db:migrate
-"${compose[@]}" run --rm --no-deps web npm run db:seed
-"${compose[@]}" run --rm --no-deps media-import npm run db:import-media
-"${compose[@]}" run --rm --no-deps --user root web sh -c 'mkdir -p /app/storage/media && chown node:node /app/storage/media'
-if [ -f .env.bootstrap ]; then
-  docker run --rm --network endcontrol_default --env-file .env.app --env-file .env.bootstrap "endcontrol-next:$RELEASE_ID" node deploy/bootstrap-admin.mjs
-  rm .env.bootstrap
-fi
+CMS_AFTER=$(check_published_content)
+echo "$CMS_AFTER"
+test "$CMS_BEFORE" = "$CMS_AFTER" || { echo 'Published content changed during migration; refusing release swap'; exit 1; }
 docker run -d --name endcontrol-next-smoke --network endcontrol_default --env-file .env.app --memory 768m "endcontrol-next:$RELEASE_ID"
 trap 'docker rm -f endcontrol-next-smoke >/dev/null 2>&1 || true' EXIT
 for i in $(seq 1 60); do
@@ -44,6 +50,9 @@ done
 test "${ready:-0}" = 1
 docker rm -f endcontrol-next-smoke
 trap - EXIT
+CMS_READY=$(check_published_content)
+echo "$CMS_READY"
+test "$CMS_AFTER" = "$CMS_READY" || { echo 'Published content changed during preparation; refusing release swap'; exit 1; }
 "${compose[@]}" up -d web
 for i in $(seq 1 60); do
   state=$(docker inspect -f '{{.State.Health.Status}}' endcontrol-web)
@@ -51,8 +60,7 @@ for i in $(seq 1 60); do
   sleep 2
 done
 if [ "$state" != healthy ]; then
-  echo 'Healthcheck failed; restoring the original static service'
-  docker compose -f /opt/endcontrol-site/app/docker-compose.yml up -d --no-build web
+  echo 'Healthcheck failed; do not switch to legacy static service or restore database automatically. Preserve CMS volumes and assess compatible application rollback.'
   exit 1
 fi
 health_ok=0
@@ -63,5 +71,7 @@ for i in $(seq 1 30); do
 done
 test "$health_ok" = 1
 test "$(docker inspect -f '{{.Image}}' endcontrol-web)" = "$EXPECTED_IMAGE_ID"
+CMS_LIVE=$(check_published_content)
+echo "$CMS_LIVE"
 python3 "$source_dir/deploy/docker_retention.py" --project endcontrol --repository endcontrol-next --active-tag "$RELEASE_ID" --keep-releases 3 --health-container endcontrol-web || echo 'Retention plan unavailable; images preserved'
 echo 'RELEASE_HEALTHY'

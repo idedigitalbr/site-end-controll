@@ -21,8 +21,6 @@ concurrency:
 
 jobs:
   deploy:
-    # Incidente: nenhuma publicação durante preservação/recuperação.
-    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -224,98 +222,3 @@ jobs:
             fi
             echo "$url 200"
           done
-
-  incident-preserve:
-    # Uma única execução em main, sem build, migrations, seed ou publicação.
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.head_commit.message == 'incident freeze EndControl deploys and preserve CMS'
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    steps:
-      - name: Configurar SSH com verificação de host
-        env:
-          VPS_HOST: ${{ secrets.VPS_HOST }}
-          VPS_PORT: ${{ secrets.VPS_SSH_PORT }}
-          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
-          # Fingerprint da chave ed25519 da VPS da stack endcontrol
-          # (161.97.108.92, conforme AGENTS.md do repo), conferido em
-          # 2026-12-29. Se o host mudar, o deploy falha fechado aqui.
-          VPS_HOST_FINGERPRINT: SHA256:8t59KrIspxmOiPKsLydWUMDMVnrJ/NKRSio5dpEDovE
-        run: |
-          set -euo pipefail
-          : "${VPS_HOST:?secret VPS_HOST ausente}"
-          : "${VPS_PORT:?secret VPS_SSH_PORT ausente}"
-          : "${VPS_SSH_KEY:?secret VPS_SSH_KEY ausente}"
-          mkdir -p ~/.ssh
-          chmod 700 ~/.ssh
-          printf '%s\n' "$VPS_SSH_KEY" > ~/.ssh/id_deploy
-          chmod 600 ~/.ssh/id_deploy
-          ssh-keyscan -p "$VPS_PORT" -t ed25519 "$VPS_HOST" > ~/.ssh/known_hosts.tmp 2>/dev/null
-          test -s ~/.ssh/known_hosts.tmp
-          ACTUAL=$(ssh-keygen -lf ~/.ssh/known_hosts.tmp | awk '{print $2}')
-          if [ "$ACTUAL" != "$VPS_HOST_FINGERPRINT" ]; then
-            echo "Fingerprint do host não confere: $ACTUAL" >&2
-            echo "Esperado: $VPS_HOST_FINGERPRINT" >&2
-            exit 1
-          fi
-          mv ~/.ssh/known_hosts.tmp ~/.ssh/known_hosts
-          chmod 600 ~/.ssh/known_hosts
-
-      - name: Preservar estado atual e obter evidência agregada
-        env:
-          VPS_HOST: ${{ secrets.VPS_HOST }}
-          VPS_PORT: ${{ secrets.VPS_SSH_PORT }}
-          VPS_USER: ${{ secrets.VPS_USER }}
-        run: |
-          set -euo pipefail
-          ssh -i ~/.ssh/id_deploy -p "$VPS_PORT" \
-            -o BatchMode=yes -o StrictHostKeyChecking=yes \
-            "$VPS_USER@$VPS_HOST" bash -s <<'REMOTE'
-          set -euo pipefail
-          umask 077
-          CMS=/opt/endcontrol-site/cms
-          BACKUPS=/var/backups/endcontrol
-          PRE=$BACKUPS/deploy-20261231T014849Z-0595d9d
-          test -f "$CMS/compose.yml"
-          docker inspect endcontrol-cms-db endcontrol-web >/dev/null
-          exec 9>"$CMS/deploy.lock"
-          flock -n 9 || { echo 'Deploy concorrente ativo; backup suspenso'; exit 1; }
-          test -f "$PRE/SHA256SUMS"
-          (cd "$PRE" && sha256sum -c SHA256SUMS)
-          OLD_SIZE=$(du -sb "$PRE" | awk '{print $1}')
-          FREE=$(df -PB1 "$BACKUPS" | awk 'NR==2 {print $4}')
-          test "$FREE" -ge "$(( 2 * OLD_SIZE + 536870912 ))" || { echo 'Espaço insuficiente para preservar backup sem risco'; exit 1; }
-          SNAP=$(mktemp -d "$BACKUPS/incident-20261231T0206-XXXXXX")
-          chmod 700 "$SNAP"
-          docker exec endcontrol-cms-db sh -c \
-            'exec mysqldump -uroot -p"$MYSQL_ROOT_PASSWORD" --single-transaction --routines --triggers --events "${MYSQL_DATABASE:-endcontrol_cms}"' \
-            | gzip > "$SNAP/db.sql.gz"
-          docker cp endcontrol-web:/app/storage/media/. - | gzip > "$SNAP/media.tar.gz"
-          # Arquivo tar completo da mídia, sem cópia temporária adicional.
-          tar -czf "$SNAP/config.tar.gz" -C "$CMS" compose.yml .env .env.app .env.db
-          chmod 600 "$SNAP/db.sql.gz" "$SNAP/media.tar.gz" "$SNAP/config.tar.gz"
-          gzip -t "$SNAP/db.sql.gz"
-          tar -tzf "$SNAP/media.tar.gz" >/dev/null
-          tar -tzf "$SNAP/config.tar.gz" >/dev/null
-          (cd "$SNAP" && sha256sum db.sql.gz media.tar.gz config.tar.gz > SHA256SUMS && sha256sum -c SHA256SUMS)
-          printf 'INCIDENT_SNAPSHOT_VERIFIED=%s\n' "$SNAP"
-          printf 'Imagem ativa: '
-          docker inspect -f '{{.Config.Image}}' endcontrol-web
-          docker inspect --format '{{range .Mounts}}{{println .Name .Destination}}{{end}}' endcontrol-web endcontrol-cms-db
-          # Material bruto permanece na VPS. Apenas contagens e hashes de conteúdo são relatados.
-          docker exec -i endcontrol-cms-db sh -c \
-            'exec mysql -uroot -p"$MYSQL_ROOT_PASSWORD" --batch --raw --skip-column-names "${MYSQL_DATABASE:-endcontrol_cms}"' <<'SQL' > "$SNAP/published-evidence.tsv"
-          SET SESSION time_zone='+00:00';
-          SELECT 'pages',COUNT(*) FROM pages;
-          SELECT 'page_versions',COUNT(*) FROM page_versions;
-          SELECT 'uploads',COUNT(*) FROM cms_media_assets WHERE source_path IS NULL;
-          SELECT 'legacy_route_published',COUNT(*) FROM pages p JOIN page_versions v ON v.id=p.published_version_id WHERE JSON_SEARCH(v.content,'one','/11-solucao-certificacao-materia-prima.html') IS NOT NULL;
-          SELECT 'audit_since_backup',COUNT(*) FROM cms_page_audit_events WHERE created_at >= '2026-12-31 01:48:49';
-          SELECT 'db_timezone',@@session.time_zone;
-          SELECT p.route_path,p.published_version_id,v.version,SHA2(CAST(v.content AS CHAR),256),JSON_LENGTH(v.content),v.published_at FROM pages p LEFT JOIN page_versions v ON v.id=p.published_version_id ORDER BY p.route_path;
-          SQL
-          head -n 6 "$SNAP/published-evidence.tsv"
-          printf 'renderer_fallback_count='
-          docker logs --since 2026-12-31T01:50:00Z endcontrol-web 2>&1 | grep -Ec 'Os campos publicados .* não correspondem ao template|Falha ao anotar campos inline' || true
-          printf 'Backups preservados: '
-          find "$BACKUPS" -maxdepth 1 -type d -name 'deploy-*' | wc -l
-          REMOTE

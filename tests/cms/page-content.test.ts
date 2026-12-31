@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { applyContentPatches, applyPageMetadata, editableFieldsForRoute, extractEditableFields, getSolutionCardImageAltOverride, getSolutionCardImageOverride, hydrateEditableFields } from "../../src/lib/cms/page-content.ts";
+import { applyCompatiblePublishedPatches, applyContentPatchesWithInlineAnnotations, applyContentPatches, applyPageMetadata, editableFieldsForRoute, extractEditableFields, getSolutionCardImageAltOverride, getSolutionCardImageOverride, hydrateEditableFields } from "../../src/lib/cms/page-content.ts";
 
 const source = `<!DOCTYPE html><html><head><title>Original</title></head><body>
   <header><a href="/">Marca</a></header>
@@ -206,6 +206,8 @@ test("legacy Home solution route preserves customer image and text patches after
   ];
   const rendered = applyContentPatches(markup, historical, "/");
   assert.ok(rendered.includes(imageUrl), "published custom image remains visible");
+  const annotated = applyContentPatchesWithInlineAnnotations(markup, historical, "/");
+  assert.ok(annotated.markup.includes(imageUrl));
   const hydrated = hydrateEditableFields(markup, historical, "/");
   const savedImage = hydrated.find((field) => field.key === image.key);
   const savedSolutions = hydrated.find((field) => field.key === solutions.key);
@@ -223,4 +225,21 @@ test("legacy Home solution route preserves customer image and text patches after
   assert.throws(() => applyContentPatches(markup, [
     { key: solutions.key, kind: "homeSolutions", value: duplicated },
   ], "/"), /rota inválida ou duplicada/);
+});
+
+test("read-only fallback preserves unrelated published fields and intentional empty text", () => {
+  const fields = editableFieldsForRoute(source, "/");
+  const image = fields.find((field) => field.kind === "image");
+  const paragraph = fields.find((field) => field.kind === "text" && field.value === "Texto original do serviço.");
+  assert.ok(image && image.kind === "image");
+  assert.ok(paragraph && paragraph.kind === "text");
+  const url = "/media/550e8400-e29b-41d4-a716-446655440000.webp";
+  const rendered = applyCompatiblePublishedPatches(source, [
+    { key: "historical-unknown-field", kind: "image", value: url },
+    { key: image.key, kind: "image", value: url, altText: "Personalizada" },
+    { key: paragraph.key, kind: "text", value: "" },
+  ], "/");
+  assert.equal(rendered.rejectedCount, 1);
+  assert.ok(rendered.markup.includes(url));
+  assert.ok(!rendered.markup.includes("Texto original do serviço."));
 });
