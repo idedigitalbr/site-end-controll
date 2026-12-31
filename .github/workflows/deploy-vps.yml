@@ -227,7 +227,7 @@ jobs:
 
   incident-preserve:
     # Uma única execução em main, sem build, migrations, seed ou publicação.
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.head_commit.message == 'incident: freeze EndControl deploys and preserve CMS'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.head_commit.message == 'incident freeze EndControl deploys and preserve CMS'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
