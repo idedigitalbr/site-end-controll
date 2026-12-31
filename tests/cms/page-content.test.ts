@@ -260,6 +260,9 @@ test("preserves historical video fallback text while editing the new poster imag
   const rendered = applyContentPatches(html, patches, route);
   assert.ok(rendered.includes(`poster="${mediaUrl}"`));
   assert.ok(rendered.includes("Fallback personalizado pelo cliente."));
+  assert.ok(rendered.includes('src="/assets/video.mp4"'));
   const editor = applyContentPatchesWithInlineAnnotations(html, patches, route);
   assert.ok(editor.fields.some((field) => field.kind === "text" && field.key === historicKey && field.value === "Fallback personalizado pelo cliente."));
+  assert.ok(editor.markup.includes("data-ec-image-key"));
+  assert.ok(!editor.markup.includes("data-ec-text-fields"));
 });
