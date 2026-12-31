@@ -465,7 +465,8 @@ export function extractEditableFields(markup: string): EditablePageField[] {
           label: isPoster ? "Capa do vídeo institucional" : fieldLabel($, node, "image"),
         });
       }
-      return;
+      // Video posters coexist with historical fallback text fields. Only img has no descendants.
+      if (node.name === "img") return;
     }
 
     if (node.name === "a" && node.attribs?.href !== undefined && !isInsidePageChrome(node)) {
@@ -1393,6 +1394,8 @@ function annotateInlineEditableDom(
 
     if (field.kind === "text") {
       const element = $(field.selector).first();
+      // Preserve fallback text in the version while the poster keeps its image-only inline control.
+      if (field.tag === "video" && element.is("video[poster]")) continue;
       if (
         element.length === 1 &&
         element.closest("#heroBenefitsBar, #highlightCard, #sobre-2 .about-media-dual-videos, [data-ec-cardlist-key]").length > 0
