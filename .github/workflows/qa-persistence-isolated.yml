@@ -1,15 +1,10 @@
 name: Isolated CMS persistence QA
 on:
-  pull_request:
-    types: [opened, synchronize, reopened]
+  workflow_call:
 permissions:
   contents: read
-concurrency:
-  group: isolated-persistence-${{ github.ref }}
-  cancel-in-progress: true
 jobs:
   persistence:
-    if: github.head_ref == 'qa/isolated-persistence-e2e' && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 35
     env:
@@ -24,10 +19,28 @@ jobs:
       CMS_ADMIN_PASSWORD: isolated-fixture-password-2026
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
+      - name: Validate backup shell syntax without execution
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import pathlib, re, subprocess, textwrap
+          source = pathlib.Path(".github/workflows/backup-endcontrol.yml").read_text()
+          runs = re.findall(r"^        run: \|\n((?:^ {10}.*\n|^\n)+)", source, re.MULTILINE)
+          assert len(runs) == 2, "expected SSH and backup run blocks"
+          for block in runs:
+              script = textwrap.dedent(block)
+              subprocess.run(["bash", "-n"], input=script, text=True, check=True)
+          remote = re.search(r"<<'REMOTE'\n(.*?)^REMOTE$", textwrap.dedent(runs[1]), re.DOTALL | re.MULTILINE)
+          assert remote, "missing backup remote script"
+          subprocess.run(["bash", "-n"], input=remote.group(1), text=True, check=True)
+          print("PASS backup local and remote shell syntax (not executed)")
+          PY
       - name: Install locked dependencies and browser
         run: |
           npm ci --no-audit --no-fund
