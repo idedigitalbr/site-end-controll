@@ -184,3 +184,43 @@ test("exposes CSS-backed service backgrounds and preserves their overlay, positi
   assert.match(rendered, /class="svc-techniques-section" style="background: #071324/);
   assert.match(rendered, /url\(&quot;\/media\/550e8400-e29b-41d4-a716-446655440000\.webp&quot;\) center \/ cover no-repeat/);
 });
+
+
+test("legacy Home solution route preserves customer image and text patches after a code update", () => {
+  const markup = '<html><body><main><img class="hero-image" src="/assets/hero.jpg" alt="Original"><div id="highlightCard"></div></main></body></html>';
+  const fields = editableFieldsForRoute(markup, "/");
+  const image = fields.find((field) => field.kind === "image");
+  const solutions = fields.find((field) => field.kind === "homeSolutions");
+  assert.ok(image && image.kind === "image");
+  assert.ok(solutions && solutions.kind === "homeSolutions");
+  const canonical = "/11-solucao-certificacao-de-materia-prima.html";
+  const legacy = "/11-solucao-certificacao-materia-prima.html";
+  assert.ok(solutions.originalValue.some((card) => card.routePath === canonical));
+  const historicalCards = solutions.originalValue.map((card) => card.routePath === canonical
+    ? { ...card, routePath: legacy, title: "Personalização preservada" }
+    : { ...card });
+  const imageUrl = "/media/550e8400-e29b-41d4-a716-446655440000.webp";
+  const historical = [
+    { key: image.key, kind: "image", value: imageUrl, altText: "Foto do cliente", objectPosition: "50% 30%" },
+    { key: solutions.key, kind: "homeSolutions", value: historicalCards },
+  ];
+  const rendered = applyContentPatches(markup, historical, "/");
+  assert.ok(rendered.includes(imageUrl), "published custom image remains visible");
+  const hydrated = hydrateEditableFields(markup, historical, "/");
+  const savedImage = hydrated.find((field) => field.key === image.key);
+  const savedSolutions = hydrated.find((field) => field.key === solutions.key);
+  assert.ok(savedImage && savedImage.kind === "image");
+  assert.equal(savedImage.value, imageUrl);
+  assert.ok(savedSolutions && savedSolutions.kind === "homeSolutions");
+  assert.equal(savedSolutions.value.find((card) => card.routePath === canonical)?.title, "Personalização preservada");
+  assert.equal(savedSolutions.value.some((card) => card.routePath === legacy), false);
+  // The historical payload must remain unchanged. Runtime compatibility is not a data rewrite.
+  assert.ok(historicalCards.some((card) => card.routePath === legacy));
+
+  const duplicated = historicalCards.map((card, idx) => idx === 0
+    ? { ...historicalCards.find((item) => item.routePath === legacy)!, routePath: canonical }
+    : card);
+  assert.throws(() => applyContentPatches(markup, [
+    { key: solutions.key, kind: "homeSolutions", value: duplicated },
+  ], "/"), /rota inválida ou duplicada/);
+});
