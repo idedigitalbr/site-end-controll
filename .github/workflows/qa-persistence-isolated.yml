@@ -22,7 +22,6 @@ jobs:
       CMS_QA_PASSWORD: isolated-fixture-password-2026
       CMS_ADMIN_EMAIL: admin@example.invalid
       CMS_ADMIN_PASSWORD: isolated-fixture-password-2026
-      QA_STATE: ${{ runner.temp }}/endcontrol-persistence-state.json
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -40,6 +39,7 @@ jobs:
           # No production credentials/network/volumes. All names and data are disposable.
           secret=$(openssl rand -hex 32)
           export BETTER_AUTH_SECRET="$secret"
+          export QA_STATE="$RUNNER_TEMP/endcontrol-persistence-state.json"
           cleanup() {
             docker logs endcontrol-qa-web 2>/dev/null | tail -n 20 || true
             docker rm -f endcontrol-qa-web endcontrol-qa-db >/dev/null 2>&1 || true
